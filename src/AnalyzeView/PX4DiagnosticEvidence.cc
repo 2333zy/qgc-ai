@@ -12,6 +12,7 @@
 #include <QtCore/QDateTime>
 #include <QtCore/QJsonArray>
 #include <QtCore/QRegularExpression>
+#include <cmath>
 
 namespace {
 
@@ -236,6 +237,46 @@ QJsonObject PX4DiagnosticEvidence::externalVisionSnapshot(const PX4ExternalVisio
     result.insert(QStringLiteral("externalVision"), externalVision);
     result.insert(QStringLiteral("semanticConstraints"), semanticConstraints);
     return result;
+}
+
+QJsonObject PX4DiagnosticEvidence::sensorConsoleEvidence(const QString &sensorType, const QString &command, const QString &output, bool outputTruncated)
+{
+    if (sensorType != QStringLiteral("gps")) {
+        return externalVisionConsoleEvidence(command, output, outputTruncated);
+    }
+    const bool topicSeen = output.contains(QRegularExpression(QStringLiteral("(?m)^\\s*TOPIC:\\s*sensor_gps(?:\\s|$)")));
+    QJsonObject observations;
+    observations.insert(QStringLiteral("topicSeen"), topicSeen);
+    bool complete = topicSeen;
+    for (const auto &field : {qMakePair(QStringLiteral("fix_type"), QStringLiteral("fixType")),
+                             qMakePair(QStringLiteral("satellites_used"), QStringLiteral("satellitesUsed")),
+                             qMakePair(QStringLiteral("eph"), QStringLiteral("horizontalAccuracyM")),
+                             qMakePair(QStringLiteral("epv"), QStringLiteral("verticalAccuracyM"))}) {
+        bool valid = false;
+        const QString raw = listenerOutputField(output, field.first);
+        const double number = raw.toDouble(&valid);
+        valid = valid && std::isfinite(number) && number >= 0;
+        if (field.first == QStringLiteral("fix_type")) valid = valid && std::floor(number) == number && number <= 8;
+        if (field.first == QStringLiteral("satellites_used")) valid = valid && std::floor(number) == number && number < 255;
+        observations.insert(field.second, valid ? QJsonValue(number) : QJsonValue(QJsonValue::Null));
+        complete = complete && valid;
+    }
+    const QString timestamp = listenerOutputField(output, QStringLiteral("timestamp"));
+    const QRegularExpressionMatch age = QRegularExpression(QStringLiteral("\\(([0-9]+(?:\\.[0-9]+)?)\\s+seconds?\\s+ago\\)")).match(timestamp);
+    const bool ageKnown = age.hasMatch();
+    const double ageSeconds = ageKnown ? age.captured(1).toDouble() : 0;
+    observations.insert(QStringLiteral("timestampAgeSeconds"), ageKnown ? QJsonValue(ageSeconds) : QJsonValue(QJsonValue::Null));
+    observations.insert(QStringLiteral("freshness"), ageKnown ? ageSeconds > 5 ? QStringLiteral("stale") : QStringLiteral("fresh") : QStringLiteral("unknown"));
+    observations.insert(QStringLiteral("outputTruncated"), outputTruncated);
+    observations.insert(QStringLiteral("semanticBoundary"), QStringLiteral("One sensor_gps sample does not establish rate, stability, overall health or hardware failure. eph/epv here are accuracy in metres, not MAVLink GPS_RAW_INT HDOP/VDOP. No-fix alone is not proof of broken hardware."));
+    const QString state = listenerOutputUnavailable(output) ? QStringLiteral("unavailable")
+        : !topicSeen ? QStringLiteral("unknown")
+        : ageKnown && ageSeconds > 5 ? QStringLiteral("stale")
+        : complete && ageKnown && !outputTruncated ? QStringLiteral("confirmed") : QStringLiteral("partial");
+    return QJsonObject{
+        {QStringLiteral("schemaVersion"), 1},
+        {QStringLiteral("gps"), _baseEvidence(state, QStringLiteral("PX4 shell: listener sensor_gps 1"), observations)}
+    };
 }
 
 QJsonObject PX4DiagnosticEvidence::externalVisionConsoleEvidence(const QString &command, const QString &output, bool outputTruncated)

@@ -38,6 +38,7 @@ public:
     static QJsonObject externalVisionSnapshot(const PX4ExternalVisionSnapshot &snapshot);
     static QJsonObject externalVisionConsoleEvidence(const QString &command, const QString &output, bool outputTruncated);
     static QJsonObject externalVisionUnavailableEvidence(const QString &command, const QString &reason);
+    static QJsonObject sensorConsoleEvidence(const QString &sensorType, const QString &command, const QString &output, bool outputTruncated);
 
     static bool isExternalVisionQuestion(const QString &question);
     static QStringList externalVisionConsoleCommands();

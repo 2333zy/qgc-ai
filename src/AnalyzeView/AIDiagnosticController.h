@@ -165,7 +165,8 @@ private:
     QJsonObject _toolResultObject(const QString &toolCallId, const QString &toolName, const QJsonObject &arguments, const QString &status, const QString &message, const QString &command = QString(), const QString &output = QString(), bool outputTruncated = false) const;
     void _executeNextConsoleToolCommand();
     void _executePendingMavlinkToolCommand(const PendingConsoleToolCommand &toolCommand);
-    void _finishActiveConsoleToolCommand(const QString &status, const QString &message);
+    QJsonObject _consoleToolResult(const PendingConsoleToolCommand &toolCommand, const QString &output, bool outputTruncated) const;
+    void _finishActiveConsoleToolCommand();
     void _finishActiveMavlinkToolCommand(const PendingConsoleToolCommand &toolCommand, const QJsonObject &result);
     void _finishToolExecution();
     void _clearConsoleToolExecution(bool sendClose);

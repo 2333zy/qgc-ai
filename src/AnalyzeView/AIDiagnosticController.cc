@@ -923,7 +923,7 @@ QJsonArray AIDiagnosticController::_buildToolDefinitions() const
             { QStringLiteral("type"), QStringLiteral("function") },
             { QStringLiteral("function"), QJsonObject{
                 { QStringLiteral("name"), QStringLiteral("query_sensor_status") },
-                { QStringLiteral("description"), QStringLiteral("Run one restricted PX4 read-only diagnostic query. Results retain raw console output and, for external vision, structured input or EKF fusion-control evidence; those layers must not be inferred from SYS_STATUS or GPS.") },
+                { QStringLiteral("description"), QStringLiteral("Capture one whitelisted PX4 diagnostic query for at most 3 seconds while disarmed. Returns raw output, capture/completion state, and structured GPS or external-vision evidence. Empty or echo-only captures time out; partial output is not success. A single GPS sample cannot prove stability or hardware failure.") },
                 { QStringLiteral("parameters"), sensorParameters }
             } }
         },
@@ -1865,7 +1865,7 @@ void AIDiagnosticController::_executePendingMavlinkToolCommand(const PendingCons
 
 void AIDiagnosticController::_consoleCommandTimedOut()
 {
-    _finishActiveConsoleToolCommand(QStringLiteral("ok"), tr("PX4 read-only diagnostic command completed or timed out after the capture window."));
+    _finishActiveConsoleToolCommand();
 }
 
 void AIDiagnosticController::_receiveConsoleData(uint8_t device, uint8_t flags, uint16_t timeout, uint32_t baudrate, const QByteArray &data)
@@ -1874,7 +1874,7 @@ void AIDiagnosticController::_receiveConsoleData(uint8_t device, uint8_t flags, 
     Q_UNUSED(timeout);
     Q_UNUSED(baudrate);
 
-    if (device != SERIAL_CONTROL_DEV_SHELL) {
+    if (device != SERIAL_CONTROL_DEV_SHELL || _activeConsoleToolCommand.toolCallId.isEmpty() || !_consoleCommandTimer.isActive()) {
         return;
     }
 
@@ -1885,7 +1885,72 @@ void AIDiagnosticController::_receiveConsoleData(uint8_t device, uint8_t flags, 
     }
 }
 
-void AIDiagnosticController::_finishActiveConsoleToolCommand(const QString &status, const QString &message)
+QJsonObject AIDiagnosticController::_consoleToolResult(const PendingConsoleToolCommand &toolCommand, const QString &output, bool outputTruncated) const
+{
+    QStringList payloadLines;
+    const QRegularExpression prompt(QStringLiteral("^(?:nsh|pxh)>\\s*(.*)$"));
+    bool promptSeen = false;
+    for (const QString &line : output.split(QChar('\n'))) {
+        QString text = line.trimmed();
+        const QRegularExpressionMatch match = prompt.match(text);
+        if (match.hasMatch()) {
+            promptSeen = promptSeen || match.captured(1).isEmpty();
+            text = match.captured(1).trimmed();
+        }
+        if (!text.isEmpty() && text != toolCommand.command) payloadLines.append(text);
+    }
+    const QString payload = payloadLines.join(QChar('\n'));
+    QString status = QStringLiteral("ok");
+    if (payload.isEmpty()) {
+        status = QStringLiteral("timeout");
+    } else if (payload.contains(QStringLiteral("command not found"), Qt::CaseInsensitive)
+               || payload.contains(QStringLiteral("not a builtin"), Qt::CaseInsensitive)) {
+        status = QStringLiteral("unsupported");
+    } else if (payload.contains(QStringLiteral("unknown topic"), Qt::CaseInsensitive)
+               || payload.contains(QStringLiteral("not advertised"), Qt::CaseInsensitive)
+               || payload.contains(QStringLiteral("not found"), Qt::CaseInsensitive)
+               || payload.contains(QRegularExpression(QStringLiteral("never (?:been )?published"), QRegularExpression::CaseInsensitiveOption))) {
+        status = QStringLiteral("unavailable");
+    } else if (toolCommand.command.startsWith(QStringLiteral("listener "))) {
+        const QString topic = toolCommand.command.section(QChar(' '), 1, 1);
+        const QRegularExpression expectedTopic(QStringLiteral("(?m)^\\s*TOPIC:\\s*%1(?:\\s|$)").arg(QRegularExpression::escape(topic)));
+        if (!expectedTopic.match(payload).hasMatch() || !payload.contains(QRegularExpression(QStringLiteral("(?m)^\\s*timestamp\\s*:")))) {
+            status = QStringLiteral("partial");
+        }
+    } else if (!promptSeen) {
+        status = QStringLiteral("partial");
+    }
+    if (outputTruncated && status == QStringLiteral("ok")) status = QStringLiteral("partial");
+    QJsonObject evidence = toolCommand.toolName == QStringLiteral("query_sensor_status")
+        ? PX4DiagnosticEvidence::sensorConsoleEvidence(toolCommand.arguments.value(QStringLiteral("sensor_type")).toString(), toolCommand.command, output, outputTruncated)
+        : PX4DiagnosticEvidence::externalVisionConsoleEvidence(toolCommand.command, output, outputTruncated);
+    if (status == QStringLiteral("ok") || status == QStringLiteral("partial")) {
+        const QString gpsState = evidence.value(QStringLiteral("gps")).toObject().value(QStringLiteral("state")).toString();
+        if (gpsState == QStringLiteral("stale")) status = QStringLiteral("stale");
+        else if (!gpsState.isEmpty() && gpsState != QStringLiteral("confirmed")) status = QStringLiteral("partial");
+        const QJsonObject vision = evidence.value(QStringLiteral("externalVision")).toObject();
+        for (const QJsonValue &value : vision) {
+            const QJsonObject layer = value.toObject();
+            const QJsonObject observations = layer.value(QStringLiteral("observations")).toObject();
+            if (observations.value(QStringLiteral("timestampAgeSeconds")).toDouble() > 5) status = QStringLiteral("stale");
+            else if (status != QStringLiteral("stale") && layer.value(QStringLiteral("state")).toString() != QStringLiteral("confirmed")) status = QStringLiteral("partial");
+        }
+    }
+    QJsonObject result = _toolResultObject(toolCommand.toolCallId, toolCommand.toolName, toolCommand.arguments, status,
+        QStringLiteral("Bounded PX4 console capture. Inspect status and structured evidence; the capture window ending does not establish command success or aircraft health."),
+        toolCommand.command, output, outputTruncated);
+    result.insert(QStringLiteral("outputTruncated"), outputTruncated);
+    result.insert(QStringLiteral("data"), QJsonObject{
+        {QStringLiteral("captureWindowMs"), kConsoleCommandTimeoutMsec},
+        {QStringLiteral("promptObserved"), promptSeen},
+        {QStringLiteral("payloadAvailable"), !payload.isEmpty()},
+        {QStringLiteral("source"), QStringLiteral("px4_console")}
+    });
+    if (!evidence.isEmpty()) result.insert(QStringLiteral("diagnosticEvidence"), evidence);
+    return result;
+}
+
+void AIDiagnosticController::_finishActiveConsoleToolCommand()
 {
     _consoleCommandTimer.stop();
     if (_consoleDataConnection) {
@@ -1895,21 +1960,7 @@ void AIDiagnosticController::_finishActiveConsoleToolCommand(const QString &stat
 
     bool outputTruncated = _activeConsoleOutputTruncated;
     const QString output = _cleanConsoleOutput(_activeConsoleOutput, &outputTruncated);
-    QJsonObject result = _toolResultObject(
-        _activeConsoleToolCommand.toolCallId,
-        _activeConsoleToolCommand.toolName,
-        _activeConsoleToolCommand.arguments,
-        status,
-        message,
-        _activeConsoleToolCommand.command,
-        output,
-        outputTruncated);
-
-    const QJsonObject diagnosticEvidence = PX4DiagnosticEvidence::externalVisionConsoleEvidence(
-        _activeConsoleToolCommand.command, output, outputTruncated);
-    if (!diagnosticEvidence.isEmpty()) {
-        result.insert(QStringLiteral("diagnosticEvidence"), diagnosticEvidence);
-    }
+    const QJsonObject result = _consoleToolResult(_activeConsoleToolCommand, output, outputTruncated);
 
     _appendToolResult(_activeConsoleToolCommand, result);
 

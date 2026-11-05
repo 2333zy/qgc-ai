@@ -381,6 +381,61 @@ void AIDiagnosticControllerTest::_linkStatusConnectedAndLost_test()
     QCOMPARE(result.value(QStringLiteral("status")).toString(), QStringLiteral("stale"));
 }
 
+void AIDiagnosticControllerTest::_sensorConsoleCaptureStates_test()
+{
+    AIDiagnosticController controller;
+    const auto command = controller._makeSensorStatusToolCommand(QStringLiteral("gps_call"), QStringLiteral("gps"));
+    const QList<QPair<QString, QString>> cases{
+        {QString(), QStringLiteral("timeout")},
+        {QStringLiteral("nsh> listener sensor_gps 1\nnsh>"), QStringLiteral("timeout")},
+        {QStringLiteral("TOPIC: sensor_gps\n"), QStringLiteral("partial")},
+        {QStringLiteral("TOPIC: sensor_accel\n timestamp: 123\n"), QStringLiteral("partial")},
+        {QStringLiteral("listener: topic sensor_gps not advertised\n"), QStringLiteral("unavailable")},
+        {QStringLiteral("nsh: listener: command not found\n"), QStringLiteral("unsupported")}
+    };
+    for (const auto &testCase : cases) {
+        const QJsonObject result = controller._consoleToolResult(command, testCase.first, false);
+        QCOMPARE(result.value(QStringLiteral("status")).toString(), testCase.second);
+        QVERIFY(result.contains(QStringLiteral("outputTruncated")));
+        QCOMPARE(result.value(QStringLiteral("data")).toObject().value(QStringLiteral("captureWindowMs")).toInt(), 3000);
+    }
+    const auto vision = controller._makeSensorStatusToolCommand(QStringLiteral("vision_call"), PX4DiagnosticEvidence::externalVisionInputSensorType());
+    QCOMPARE(controller._consoleToolResult(vision, QStringLiteral("TOPIC: vehicle_visual_odometry\n timestamp: 100 (0.1 seconds ago)\n"), false)
+        .value(QStringLiteral("status")).toString(), QStringLiteral("partial"));
+    // Late serial data after cancellation/timeout must not contaminate another capture.
+    controller._receiveConsoleData(SERIAL_CONTROL_DEV_SHELL, 0, 0, 0, QByteArrayLiteral("late output"));
+    QVERIFY(controller._activeConsoleOutput.isEmpty());
+    AIDiagnosticController::PendingConsoleToolCommand parsed;
+    QJsonObject rejected;
+    QVERIFY(!controller._buildAIToolCommand(toolCall(QStringLiteral("query_sensor_status"),
+        QJsonObject{{QStringLiteral("sensor_type"), QStringLiteral("gps; reboot")}}), &parsed, &rejected));
+}
+
+void AIDiagnosticControllerTest::_sensorConsoleGpsEvidence_test()
+{
+    AIDiagnosticController controller;
+    const auto command = controller._makeSensorStatusToolCommand(QStringLiteral("gps_call"), QStringLiteral("gps"));
+    const QString output = QStringLiteral("TOPIC: sensor_gps\n timestamp: 10000 (0.10 seconds ago)\n fix_type: 3\n satellites_used: 12\n eph: 0.7\n epv: 1.2\nnsh>");
+    QJsonObject result = controller._consoleToolResult(command, output, false);
+    QCOMPARE(result.value(QStringLiteral("status")).toString(), QStringLiteral("ok"));
+    QJsonObject gps = result.value(QStringLiteral("diagnosticEvidence")).toObject().value(QStringLiteral("gps")).toObject();
+    QJsonObject observations = gps.value(QStringLiteral("observations")).toObject();
+    QCOMPARE(observations.value(QStringLiteral("fixType")).toInt(), 3);
+    QCOMPARE(observations.value(QStringLiteral("satellitesUsed")).toInt(), 12);
+    QCOMPARE(observations.value(QStringLiteral("horizontalAccuracyM")).toDouble(), 0.7);
+    QVERIFY(observations.value(QStringLiteral("semanticBoundary")).toString().contains(QStringLiteral("hardware failure")));
+    result = controller._consoleToolResult(command, QString(output).replace(QStringLiteral("fix_type: 3"), QStringLiteral("fix_type: 0")), false);
+    QCOMPARE(result.value(QStringLiteral("status")).toString(), QStringLiteral("ok")); // Successful read of no-fix is not a healthy aircraft verdict.
+    result = controller._consoleToolResult(command, output, true);
+    QCOMPARE(result.value(QStringLiteral("status")).toString(), QStringLiteral("partial"));
+    result = controller._consoleToolResult(command, QString(output).replace(QStringLiteral("0.10 seconds"), QStringLiteral("10.0 seconds")), false);
+    QCOMPARE(result.value(QStringLiteral("status")).toString(), QStringLiteral("stale"));
+    result = controller._consoleToolResult(command, QString(output).replace(QStringLiteral("eph: 0.7"), QStringLiteral("eph: nan")), false);
+    QCOMPARE(result.value(QStringLiteral("status")).toString(), QStringLiteral("partial"));
+    gps = result.value(QStringLiteral("diagnosticEvidence")).toObject().value(QStringLiteral("gps")).toObject();
+    QVERIFY(gps.value(QStringLiteral("observations")).toObject().value(QStringLiteral("horizontalAccuracyM")).isNull());
+}
+
 void AIDiagnosticControllerTest::_assistantPagesLoad_test()
 {
     QQmlEngine engine;
