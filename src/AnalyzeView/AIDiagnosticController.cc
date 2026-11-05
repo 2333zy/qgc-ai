@@ -756,15 +756,27 @@ QJsonArray AIDiagnosticController::_buildToolDefinitions() const
         { QStringLiteral("properties"), QJsonObject{
             { QStringLiteral("query"), QJsonObject{
                 { QStringLiteral("type"), QStringLiteral("string") },
-                { QStringLiteral("description"), QStringLiteral("Case-insensitive parameter name text to search for. Use a short prefix or keyword.") }
+                { QStringLiteral("description"), QStringLiteral("Case-insensitive literal parameter name text. Use a short prefix or keyword; wildcard and regular-expression syntax are not interpreted.") },
+                { QStringLiteral("minLength"), 1 },
+                { QStringLiteral("maxLength"), 32 }
             } },
             { QStringLiteral("limit"), QJsonObject{
                 { QStringLiteral("type"), QStringLiteral("integer") },
-                { QStringLiteral("description"), QStringLiteral("Optional result limit from 1 to 25. Defaults to 10.") }
+                { QStringLiteral("description"), QStringLiteral("Optional result limit from 1 to 25. Defaults to 10.") },
+                { QStringLiteral("minimum"), 1 },
+                { QStringLiteral("maximum"), 25 }
+            } },
+            { QStringLiteral("offset"), QJsonObject{
+                { QStringLiteral("type"), QStringLiteral("integer") },
+                { QStringLiteral("minimum"), 0 },
+                { QStringLiteral("maximum"), 1000000 },
+                { QStringLiteral("description"), QStringLiteral("Optional zero-based offset into sorted matches, default 0. Use nextOffset for another page.") }
             } },
             { QStringLiteral("component_id"), QJsonObject{
                 { QStringLiteral("type"), QStringLiteral("integer") },
-                { QStringLiteral("description"), QStringLiteral("Optional MAVLink component id. Omit or use -1 for the default parameter component.") }
+                { QStringLiteral("description"), QStringLiteral("Optional MAVLink component id, 1..255, or -1 for the default parameter component.") },
+                { QStringLiteral("minimum"), -1 },
+                { QStringLiteral("maximum"), 255 }
             } }
         } },
         { QStringLiteral("required"), QJsonArray{ QStringLiteral("query") } },
@@ -871,7 +883,7 @@ QJsonArray AIDiagnosticController::_buildToolDefinitions() const
             { QStringLiteral("type"), QStringLiteral("function") },
             { QStringLiteral("function"), QJsonObject{
                 { QStringLiteral("name"), QStringLiteral("search_parameters") },
-                { QStringLiteral("description"), QStringLiteral("Search already-loaded PX4 parameter names and return matching values and descriptions. This never writes parameters.") },
+                { QStringLiteral("description"), QStringLiteral("Search cached parameter names without vehicle I/O. Returns compact, sorted, paginated matches and exact total/nextOffset. An empty successful search means no loaded name matched, not that the firmware lacks a capability. Use get_parameter for full metadata.") },
                 { QStringLiteral("parameters"), parameterSearchParameters }
             } }
         },
@@ -1533,23 +1545,26 @@ QJsonObject AIDiagnosticController::_executeImmediateToolCommand(const PendingCo
 
     if (toolCommand.toolName == QStringLiteral("search_parameters")) {
         const QString query = toolCommand.arguments.value(QStringLiteral("query")).toString().trimmed().toUpper();
-        const int componentId = toolCommand.arguments.contains(QStringLiteral("component_id"))
-            ? toolCommand.arguments.value(QStringLiteral("component_id")).toInt(ParameterManager::defaultComponentId)
-            : ParameterManager::defaultComponentId;
-        const int limit = qBound(1, toolCommand.arguments.value(QStringLiteral("limit")).toInt(10), 25);
-        if (query.isEmpty()) {
-            return errorResult(tr("The parameter search query is empty."));
+        const int requestedComponentId = toolCommand.arguments.value(QStringLiteral("component_id")).toInt(ParameterManager::defaultComponentId);
+        const int componentId = requestedComponentId == ParameterManager::defaultComponentId ? vehicle->defaultComponentId() : requestedComponentId;
+        const int limit = toolCommand.arguments.value(QStringLiteral("limit")).toInt(10);
+        const int offset = toolCommand.arguments.value(QStringLiteral("offset")).toInt(0);
+        if (query.isEmpty() || componentId < 1 || componentId > 255) {
+            return _toolResultObject(toolCommand.toolCallId, toolCommand.toolName, toolCommand.arguments, QStringLiteral("invalid_arguments"),
+                QStringLiteral("A non-empty query and a component_id resolving to 1..255 are required."));
         }
 
         ParameterManager *parameterManager = vehicle->parameterManager();
-        if (!parameterManager || !parameterManager->parametersReady()) {
-            return errorResult(tr("Vehicle parameters are not ready yet."));
+        if (!parameterManager) {
+            return _toolResultObject(toolCommand.toolCallId, toolCommand.toolName, toolCommand.arguments, QStringLiteral("unavailable"),
+                QStringLiteral("ParameterManager is unavailable."));
         }
 
         QStringList names = parameterManager->parameterNames(componentId);
         names.sort(Qt::CaseInsensitive);
 
         QJsonArray matches;
+        int totalMatches = 0;
         for (const QString &name : names) {
             if (!name.contains(query, Qt::CaseInsensitive)) {
                 continue;
@@ -1557,19 +1572,42 @@ QJsonObject AIDiagnosticController::_executeImmediateToolCommand(const PendingCo
             if (!parameterManager->parameterExists(componentId, name)) {
                 continue;
             }
-            matches.append(_parameterToJson(parameterManager->getParameter(componentId, name)));
-            if (matches.size() >= limit) {
-                break;
+            const int matchIndex = totalMatches++;
+            if (matchIndex < offset || matches.size() >= limit) {
+                continue;
             }
+            const QJsonObject parameter = _parameterToJson(parameterManager->getParameter(componentId, name));
+            QJsonObject summary;
+            for (const QString &key : {QStringLiteral("parameterName"), QStringLiteral("componentId"), QStringLiteral("rawValue"),
+                                      QStringLiteral("rawUnits"), QStringLiteral("value"), QStringLiteral("units"),
+                                      QStringLiteral("shortDescription"), QStringLiteral("valueValid")}) {
+                summary.insert(key, parameter.value(key));
+            }
+            matches.append(summary);
         }
 
+        const bool hasMore = offset + matches.size() < totalMatches;
         QJsonObject data;
         data.insert(QStringLiteral("query"), query);
         data.insert(QStringLiteral("componentId"), componentId);
         data.insert(QStringLiteral("limit"), limit);
+        data.insert(QStringLiteral("offset"), offset);
         data.insert(QStringLiteral("matches"), matches);
-        data.insert(QStringLiteral("truncated"), matches.size() >= limit);
-        return okResult(tr("PX4 parameter search results returned from QGroundControl ParameterManager."), data);
+        data.insert(QStringLiteral("returnedCount"), matches.size());
+        data.insert(QStringLiteral("totalMatches"), totalMatches);
+        data.insert(QStringLiteral("hasMore"), hasMore);
+        data.insert(QStringLiteral("nextOffset"), hasMore ? QJsonValue(offset + matches.size()) : QJsonValue(QJsonValue::Null));
+        data.insert(QStringLiteral("truncated"), hasMore);
+        data.insert(QStringLiteral("parametersReady"), parameterManager->parametersReady());
+        data.insert(QStringLiteral("missingParameters"), parameterManager->missingParameters());
+        data.insert(QStringLiteral("pendingWrites"), parameterManager->pendingWrites());
+        data.insert(QStringLiteral("source"), QStringLiteral("qgc_parameter_cache"));
+        const QString status = names.isEmpty() ? QStringLiteral("unavailable")
+            : !parameterManager->parametersReady() || parameterManager->missingParameters() || parameterManager->pendingWrites() ? QStringLiteral("partial") : QStringLiteral("ok");
+        QJsonObject result = _toolResultObject(toolCommand.toolCallId, toolCommand.toolName, toolCommand.arguments, status,
+            QStringLiteral("Sorted cached parameter matches. Use nextOffset to continue and get_parameter for full metadata; cached values have unknown reception age."));
+        result.insert(QStringLiteral("data"), data);
+        return result;
     }
 
     if (toolCommand.toolName == QStringLiteral("get_health_report")) {

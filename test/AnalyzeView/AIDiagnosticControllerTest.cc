@@ -246,6 +246,56 @@ void AIDiagnosticControllerTest::_parameterReadStates_test()
     QCOMPARE(result.value(QStringLiteral("status")).toString(), QStringLiteral("unavailable"));
 }
 
+void AIDiagnosticControllerTest::_parameterSearchPagination_test()
+{
+    AIDiagnosticController controller;
+    Vehicle vehicle(MAV_AUTOPILOT_PX4, MAV_TYPE_QUADROTOR);
+    controller._bindRequestVehicle(&vehicle);
+    QStringList names = vehicle.parameterManager()->parameterNames(vehicle.defaultComponentId());
+    names.sort(Qt::CaseInsensitive);
+    QStringList expected;
+    QString longest;
+    for (const QString &name : names) {
+        if (name.contains(QStringLiteral("A"), Qt::CaseInsensitive)) expected.append(name);
+        if (name.size() > longest.size()) longest = name;
+    }
+    QVERIFY(expected.size() > 3);
+    const QJsonObject arguments{{QStringLiteral("query"), QStringLiteral("a")}, {QStringLiteral("limit"), 2}, {QStringLiteral("offset"), 1}};
+    QJsonObject result = _immediateToolResult(controller, QStringLiteral("search_parameters"), arguments);
+    QCOMPARE(result.value(QStringLiteral("status")).toString(), QStringLiteral("ok"));
+    QJsonObject data = result.value(QStringLiteral("data")).toObject();
+    QCOMPARE(data.value(QStringLiteral("totalMatches")).toInt(), expected.size());
+    QCOMPARE(data.value(QStringLiteral("nextOffset")).toInt(), 3);
+    const QJsonArray matches = data.value(QStringLiteral("matches")).toArray();
+    QCOMPARE(matches.size(), 2);
+    QCOMPARE(matches.at(0).toObject().value(QStringLiteral("parameterName")).toString(), expected.at(1));
+    QCOMPARE(matches.at(1).toObject().value(QStringLiteral("parameterName")).toString(), expected.at(2));
+    QVERIFY(!matches.at(0).toObject().contains(QStringLiteral("longDescription")));
+
+    result = _immediateToolResult(controller, QStringLiteral("search_parameters"),
+        QJsonObject{{QStringLiteral("query"), longest}, {QStringLiteral("limit"), 1}});
+    data = result.value(QStringLiteral("data")).toObject();
+    QCOMPARE(data.value(QStringLiteral("totalMatches")).toInt(), 1);
+    QVERIFY(!data.value(QStringLiteral("truncated")).toBool()); // Exactly limit is not truncation.
+    QVERIFY(data.value(QStringLiteral("nextOffset")).isNull());
+    result = _immediateToolResult(controller, QStringLiteral("search_parameters"),
+        QJsonObject{{QStringLiteral("query"), longest}, {QStringLiteral("offset"), 1000}});
+    data = result.value(QStringLiteral("data")).toObject();
+    QVERIFY(data.value(QStringLiteral("matches")).toArray().isEmpty());
+    QVERIFY(!data.value(QStringLiteral("hasMore")).toBool());
+    result = _immediateToolResult(controller, QStringLiteral("search_parameters"),
+        QJsonObject{{QStringLiteral("query"), QStringLiteral("NO_AI_PARAM_MATCH")}});
+    QCOMPARE(result.value(QStringLiteral("status")).toString(), QStringLiteral("ok"));
+    QCOMPARE(result.value(QStringLiteral("data")).toObject().value(QStringLiteral("totalMatches")).toInt(), 0);
+    for (const QJsonObject &invalid : {
+        QJsonObject{{QStringLiteral("query"), QStringLiteral("  ")}},
+        QJsonObject{{QStringLiteral("query"), QStringLiteral("A")}, {QStringLiteral("limit"), 26}},
+        QJsonObject{{QStringLiteral("query"), QStringLiteral("A")}, {QStringLiteral("offset"), -1}}}) {
+        result = _immediateToolResult(controller, QStringLiteral("search_parameters"), invalid);
+        QCOMPARE(result.value(QStringLiteral("status")).toString(), QStringLiteral("invalid_arguments"));
+    }
+}
+
 void AIDiagnosticControllerTest::_assistantPagesLoad_test()
 {
     QQmlEngine engine;
