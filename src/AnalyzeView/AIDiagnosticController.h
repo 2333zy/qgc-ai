@@ -246,7 +246,8 @@ private:
     static constexpr int kConsoleCommandOutputMaxChars = 8192;
     static constexpr int kNetworkErrorBodyMaxChars = 2000;
     static constexpr int kConversationMessageLimit = 16;
-    static constexpr int kMaxToolRounds = 1;
+    static constexpr int kMaxToolRounds = 3;
+    static constexpr int kMaxToolCallsPerRound = 10;
     static constexpr int kMaxConsoleCommandsPerQuestion = 3;
     static constexpr int kMaxLowPrivilegeMavlinkCommandsPerQuestion = 1;
     static constexpr int kMaxMavlinkMessageIntervalHz = 5;

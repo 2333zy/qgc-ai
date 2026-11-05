@@ -359,6 +359,9 @@ QString AIDiagnosticController::_standardSystemPrompt() const
         "For diagnostic answers, report in this order: direct QGroundControl observations; input arrival and payload validity; EKF2 configuration; EKF fusion-control state; health, GPS, and navigation status with their semantic limits; then unresolved facts and the next safe verification. "
         "Never control, arm, disarm, take off, land, change modes, move the vehicle, calibrate sensors, reboot, set or reset parameters, disable checks, run actuator tests, modify missions/geofences/rally points, or execute arbitrary shell/MAVLink commands. "
         "Use the provided structured tools when they help. Read-only vehicle information tools execute automatically. "
+        "You may investigate with at most 3 tool rounds per question, with at most 10 calls per round. "
+        "Use focused reads to resolve gaps rather than repeating the full snapshot. Console and MAVLink quotas apply to the whole question, including automatic queries. "
+        "After tool budgets are exhausted, give the supported findings, unresolved evidence and next safe verification without inventing results. "
         "Low-privilege MAVLink data tools are limited to REQUEST_MESSAGE and temporary SET_MESSAGE_INTERVAL for whitelisted telemetry messages; QGroundControl will ask the user for confirmation before sending them. "
         "Do not ask for low-privilege MAVLink tools unless the user is asking for data that is missing from the snapshot or needs a fresh message. "
         "For natural-language diagnostics, use the provided read-only PX4 shell tools only when they are needed. These tools are internally restricted to PX4 diagnostic queries. "
@@ -595,7 +598,12 @@ void AIDiagnosticController::_applyStreamChunk(const QJsonObject &chunk)
     const QJsonArray toolCallDeltas = delta.value(QStringLiteral("tool_calls")).toArray();
     for (const QJsonValue &toolCallValue : toolCallDeltas) {
         const QJsonObject toolCallDelta = toolCallValue.toObject();
-        const int index = toolCallDelta.value(QStringLiteral("index")).toInt(0);
+        const QJsonValue indexValue = toolCallDelta.value(QStringLiteral("index"));
+        const int index = indexValue.toInt(-1);
+        if (!indexValue.isDouble() || index < 0 || index >= kMaxToolCallsPerRound || indexValue.toDouble() != index) {
+            _streamErrorText = tr("The AI returned an invalid or excessive tool-call stream index. No tools were executed.");
+            return;
+        }
         while (_streamToolCalls.size() <= index) {
             _streamToolCalls.append(QJsonObject{});
         }
@@ -629,7 +637,28 @@ void AIDiagnosticController::_handleAssistantReply(const QJsonObject &messageObj
     const QString answer = messageObject.value(QStringLiteral("content")).toString().trimmed();
     const QJsonArray toolCalls = messageObject.value(QStringLiteral("tool_calls")).toArray();
 
+    if (!toolCalls.isEmpty() && _remainingToolRounds <= 0) {
+        _clearPendingChatState();
+        _setBusy(false);
+        _pendingQuestion.clear();
+        _failRequest(tr("The AI requested more tools after the diagnostic tool budget was exhausted. No additional tools were executed."));
+        return;
+    }
+
     if (!toolCalls.isEmpty() && (_remainingToolRounds > 0)) {
+        QSet<QString> callIds;
+        for (const QJsonValue &value : toolCalls) {
+            const QJsonObject call = value.toObject();
+            const QString id = call.value(QStringLiteral("id")).toString();
+            if (id.trimmed().isEmpty() || callIds.contains(id)) {
+                _clearPendingChatState();
+                _setBusy(false);
+                _pendingQuestion.clear();
+                _failRequest(tr("The AI returned missing or duplicate tool-call IDs. No tools were executed."));
+                return;
+            }
+            callIds.insert(id);
+        }
         _remainingToolRounds--;
         QJsonObject assistantToolMessage{
             { QStringLiteral("role"), QStringLiteral("assistant") },
@@ -1132,8 +1161,18 @@ void AIDiagnosticController::_startToolExecution(const QJsonArray &toolCalls)
     _pendingConsoleToolCommands.clear();
     _clearPendingApproval();
 
+    int callIndex = 0;
     for (const QJsonValue &toolCallValue : toolCalls) {
         const QJsonObject toolCall = toolCallValue.toObject();
+        if (callIndex++ >= kMaxToolCallsPerRound) {
+            const QJsonObject function = toolCall.value(QStringLiteral("function")).toObject();
+            PendingConsoleToolCommand command;
+            command.toolCallId = toolCall.value(QStringLiteral("id")).toString();
+            command.toolName = function.value(QStringLiteral("name")).toString();
+            _appendToolResult(command, _toolResultObject(command.toolCallId, command.toolName, QJsonObject(), QStringLiteral("rejected"),
+                QStringLiteral("The per-round tool call limit was reached. No action was executed for this call.")));
+            continue;
+        }
         PendingConsoleToolCommand toolCommand;
         QJsonObject immediateResult;
         if (_buildAIToolCommand(toolCall, &toolCommand, &immediateResult)) {
@@ -1794,6 +1833,8 @@ void AIDiagnosticController::_executeNextConsoleToolCommand()
     QString rejectMessage;
     if (vehicle->firmwareType() != MAV_AUTOPILOT_PX4) {
         rejectMessage = tr("The read-only diagnostic tools only support PX4 vehicles.");
+    } else if (const SharedLinkInterfacePtr link = vehicle->vehicleLinkManager()->primaryLink().lock(); !link || !link->isConnected()) {
+        rejectMessage = QStringLiteral("No connected primary link is available for the PX4 console query.");
     } else {
         switch (PX4DiagnosticEvidence::consoleQueryAvailability(vehicle->armed(), vehicle->flying(), vehicle->vehicleLinkManager()->communicationLost())) {
         case PX4DiagnosticEvidence::ConsoleQueryAvailability::ArmedOrFlying:
@@ -2179,7 +2220,7 @@ void AIDiagnosticController::_finishToolExecution()
         _pendingToolResultMessages = QJsonArray();
         _automaticToolExecution = false;
 
-        if (!_postChatRequest(_pendingMessages, false)) {
+        if (!_postChatRequest(_pendingMessages, _requestVehicle && _remainingToolRounds > 0)) {
             _clearPendingChatState();
             _setBusy(false);
         }
@@ -2191,7 +2232,7 @@ void AIDiagnosticController::_finishToolExecution()
     }
     _pendingToolResultMessages = QJsonArray();
 
-    if (!_postChatRequest(_pendingMessages, true, QStringLiteral("none"))) {
+    if (!_postChatRequest(_pendingMessages, true, _remainingToolRounds > 0 ? QStringLiteral("auto") : QStringLiteral("none"))) {
         _clearPendingChatState();
         _setBusy(false);
     }

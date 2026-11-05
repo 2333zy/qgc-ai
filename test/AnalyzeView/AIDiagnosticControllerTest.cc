@@ -24,12 +24,89 @@
 
 #include <QtCore/QJsonDocument>
 #include <QtCore/QSet>
+#include <QtCore/QRegularExpression>
+#include <QtNetwork/QTcpServer>
+#include <QtNetwork/QTcpSocket>
+#include <QtNetwork/QHostAddress>
 #include <QtQml/QQmlComponent>
 #include <QtQml/QQmlEngine>
 #include <QtTest/QSignalSpy>
 #include <QtTest/QTest>
 
 namespace {
+
+QJsonObject completion(const QJsonObject &message)
+{
+    return QJsonObject{{QStringLiteral("choices"), QJsonArray{QJsonObject{{QStringLiteral("message"), message}}}}};
+}
+
+// Exercise the real HTTP/tool protocol without an external model or credentials.
+// QGC's unittest application uses its own settings profile; always restore it.
+class LocalAIEndpoint
+{
+public:
+    explicit LocalAIEndpoint(const QList<QJsonObject> &replies) : _replies(replies)
+    {
+        if (!_server.listen(QHostAddress::LocalHost)) return;
+        _settings = SettingsManager::instance()->aiAssistantSettings();
+        _oldEndpoint = _settings->endpointUrl()->rawValue();
+        _oldModel = _settings->modelName()->rawValue();
+        _oldKey = _settings->apiKey()->rawValue();
+        _settings->endpointUrl()->setRawValue(QStringLiteral("http://127.0.0.1:%1/v1/chat/completions").arg(_server.serverPort()));
+        _settings->modelName()->setRawValue(QStringLiteral("local-test-model"));
+        _settings->apiKey()->setRawValue(QString());
+        QObject::connect(&_server, &QTcpServer::newConnection, &_server, [this] {
+            while (_server.hasPendingConnections()) {
+                QTcpSocket *socket = _server.nextPendingConnection();
+                auto readRequest = [this, socket] {
+                    QByteArray &buffer = _buffers[socket];
+                    buffer.append(socket->readAll());
+                    const qsizetype headerEnd = buffer.indexOf(QByteArrayLiteral("\r\n\r\n"));
+                    if (headerEnd < 0) return;
+                    const QString headers = QString::fromLatin1(buffer.left(headerEnd));
+                    const QRegularExpressionMatch length = QRegularExpression(QStringLiteral("(?im)^Content-Length:\\s*(\\d+)")).match(headers);
+                    if (!length.hasMatch()) return;
+                    const int bodyLength = length.captured(1).toInt();
+                    if (buffer.size() < headerEnd + 4 + bodyLength) return;
+                    const QJsonObject request = QJsonDocument::fromJson(buffer.mid(headerEnd + 4, bodyLength)).object();
+                    const int replyIndex = requests.size();
+                    requests.append(request);
+                    const QJsonObject reply = replyIndex < _replies.size() ? _replies.at(replyIndex)
+                        : completion(QJsonObject{{QStringLiteral("content"), QStringLiteral("Unexpected extra request")}});
+                    const QByteArray body = QJsonDocument(reply).toJson(QJsonDocument::Compact);
+                    socket->write(QByteArrayLiteral("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: ")
+                        + QByteArray::number(body.size()) + QByteArrayLiteral("\r\n\r\n") + body);
+                    socket->disconnectFromHost();
+                    _buffers.remove(socket);
+                };
+                QObject::connect(socket, &QTcpSocket::readyRead, &_server, readRequest);
+                if (socket->bytesAvailable()) readRequest();
+            }
+        });
+    }
+
+    ~LocalAIEndpoint()
+    {
+        _server.close();
+        if (_settings) {
+            _settings->endpointUrl()->setRawValue(_oldEndpoint);
+            _settings->modelName()->setRawValue(_oldModel);
+            _settings->apiKey()->setRawValue(_oldKey);
+        }
+    }
+
+    bool isListening() const { return _server.isListening(); }
+    QList<QJsonObject> requests;
+
+private:
+    QTcpServer _server;
+    QList<QJsonObject> _replies;
+    QMap<QTcpSocket*, QByteArray> _buffers;
+    AIAssistantSettings *_settings = nullptr;
+    QVariant _oldEndpoint;
+    QVariant _oldModel;
+    QVariant _oldKey;
+};
 
 QJsonObject toolCall(const QString &name, const QJsonObject &arguments = QJsonObject(), const QString &id = QStringLiteral("call_1"))
 {
@@ -666,6 +743,160 @@ void AIDiagnosticControllerTest::_messageIntervalRestoreSurvivesController_test(
         return restoreSent;
     };
     QTRY_VERIFY_WITH_TIMEOUT(findRestore(), 4000);
+}
+
+void AIDiagnosticControllerTest::_prepareToolConversation(AIDiagnosticController &controller, Vehicle *vehicle)
+{
+    controller._clearPendingChatState();
+    controller._bindRequestVehicle(vehicle);
+    controller._remainingToolRounds = AIDiagnosticController::kMaxToolRounds;
+    controller._remainingConsoleCommands = AIDiagnosticController::kMaxConsoleCommandsPerQuestion;
+    controller._remainingLowPrivilegeMavlinkCommands = AIDiagnosticController::kMaxLowPrivilegeMavlinkCommandsPerQuestion;
+    controller._pendingMessages = QJsonArray{
+        QJsonObject{{QStringLiteral("role"), QStringLiteral("system")}, {QStringLiteral("content"), controller._standardSystemPrompt()}},
+        QJsonObject{{QStringLiteral("role"), QStringLiteral("user")}, {QStringLiteral("content"), QStringLiteral("检查当前证据")}}
+    };
+    controller._pendingQuestion = QStringLiteral("检查当前证据");
+    controller._setBusy(true);
+}
+
+void AIDiagnosticControllerTest::_multiRoundToolConversation_test()
+{
+    LocalAIEndpoint endpoint({
+        completion(QJsonObject{{QStringLiteral("tool_calls"), QJsonArray{toolCall(QStringLiteral("get_vehicle_status"), QJsonObject{{QStringLiteral("topic"), QStringLiteral("gps")}}, QStringLiteral("round1"))}}}),
+        completion(QJsonObject{{QStringLiteral("tool_calls"), QJsonArray{toolCall(QStringLiteral("get_fact_group"), QJsonObject{{QStringLiteral("group_name"), QStringLiteral("gps")}}, QStringLiteral("round2"))}}}),
+        completion(QJsonObject{{QStringLiteral("content"), QStringLiteral("GPS 证据暂不可用")}})
+    });
+    QVERIFY(endpoint.isListening());
+    Vehicle vehicle(MAV_AUTOPILOT_PX4, MAV_TYPE_QUADROTOR);
+    AIDiagnosticController controller;
+    _prepareToolConversation(controller, &vehicle);
+    QSignalSpy answers(&controller, &AIDiagnosticController::answerReady);
+    QSignalSpy failures(&controller, &AIDiagnosticController::requestFailed);
+    QVERIFY(controller._postChatRequest(controller._pendingMessages, true));
+    QTRY_COMPARE_WITH_TIMEOUT(answers.count(), 1, 5000);
+    QCOMPARE(failures.count(), 0);
+    QCOMPARE(endpoint.requests.size(), 3);
+    QCOMPARE(endpoint.requests.at(1).value(QStringLiteral("tool_choice")).toString(), QStringLiteral("auto"));
+    QSet<QString> ids;
+    for (const QJsonValue &value : endpoint.requests.last().value(QStringLiteral("messages")).toArray()) {
+        const QJsonObject message = value.toObject();
+        if (message.value(QStringLiteral("role")).toString() == QStringLiteral("tool")) ids.insert(message.value(QStringLiteral("tool_call_id")).toString());
+    }
+    QCOMPARE(ids, QSet<QString>({QStringLiteral("round1"), QStringLiteral("round2")}));
+    QVERIFY(!controller.busy());
+}
+
+void AIDiagnosticControllerTest::_automaticQueriesKeepToolLoop_test()
+{
+    LocalAIEndpoint endpoint({
+        completion(QJsonObject{{QStringLiteral("tool_calls"), QJsonArray{toolCall(QStringLiteral("get_health_report"))}}}),
+        completion(QJsonObject{{QStringLiteral("content"), QStringLiteral("自动查询无证据，健康报告也不可用")}})
+    });
+    QVERIFY(endpoint.isListening());
+    Vehicle vehicle(MAV_AUTOPILOT_PX4, MAV_TYPE_QUADROTOR);
+    AIDiagnosticController controller;
+    _prepareToolConversation(controller, &vehicle);
+    controller._automaticToolExecution = true;
+    controller._remainingConsoleCommands = 0; // Automatic queries have spent the shared quota.
+    controller._pendingToolResultMessages = QJsonArray{QJsonObject{{QStringLiteral("status"), QStringLiteral("timeout")}}};
+    QSignalSpy answers(&controller, &AIDiagnosticController::answerReady);
+    controller._finishToolExecution();
+    QTRY_COMPARE_WITH_TIMEOUT(answers.count(), 1, 5000);
+    QCOMPARE(endpoint.requests.size(), 2);
+    QCOMPARE(endpoint.requests.first().value(QStringLiteral("tools")).toArray().size(), 10);
+    QCOMPARE(endpoint.requests.first().value(QStringLiteral("tool_choice")).toString(), QStringLiteral("auto"));
+}
+
+void AIDiagnosticControllerTest::_toolRoundAndBatchBudgets_test()
+{
+    QList<QJsonObject> replies;
+    for (int i = 0; i < AIDiagnosticController::kMaxToolRounds; ++i) {
+        replies.append(completion(QJsonObject{{QStringLiteral("tool_calls"), QJsonArray{toolCall(QStringLiteral("get_health_report"), QJsonObject(), QStringLiteral("budget_%1").arg(i))}}}));
+    }
+    replies.append(completion(QJsonObject{{QStringLiteral("content"), QStringLiteral("预算已用完，给出已有证据")}}));
+    {
+        LocalAIEndpoint endpoint(replies);
+        QVERIFY(endpoint.isListening());
+        Vehicle vehicle(MAV_AUTOPILOT_PX4, MAV_TYPE_QUADROTOR);
+        AIDiagnosticController controller;
+        _prepareToolConversation(controller, &vehicle);
+        QSignalSpy answers(&controller, &AIDiagnosticController::answerReady);
+        QVERIFY(controller._postChatRequest(controller._pendingMessages, true));
+        QTRY_COMPARE_WITH_TIMEOUT(answers.count(), 1, 5000);
+        QCOMPARE(endpoint.requests.size(), AIDiagnosticController::kMaxToolRounds + 1);
+        QCOMPARE(endpoint.requests.last().value(QStringLiteral("tool_choice")).toString(), QStringLiteral("none"));
+    }
+    QJsonArray calls;
+    for (int i = 0; i < AIDiagnosticController::kMaxToolCallsPerRound + 2; ++i) calls.append(toolCall(QStringLiteral("get_health_report"), QJsonObject(), QStringLiteral("batch_%1").arg(i)));
+    LocalAIEndpoint endpoint({completion(QJsonObject{{QStringLiteral("tool_calls"), calls}}), completion(QJsonObject{{QStringLiteral("content"), QStringLiteral("完成")}})});
+    QVERIFY(endpoint.isListening());
+    Vehicle vehicle(MAV_AUTOPILOT_PX4, MAV_TYPE_QUADROTOR);
+    AIDiagnosticController controller;
+    _prepareToolConversation(controller, &vehicle);
+    QSignalSpy answers(&controller, &AIDiagnosticController::answerReady);
+    QVERIFY(controller._postChatRequest(controller._pendingMessages, true));
+    QTRY_COMPARE_WITH_TIMEOUT(answers.count(), 1, 5000);
+    QCOMPARE(endpoint.requests.size(), 2);
+    int results = 0;
+    int rejected = 0;
+    for (const QJsonValue &value : endpoint.requests.last().value(QStringLiteral("messages")).toArray()) {
+        const QJsonObject message = value.toObject();
+        if (message.value(QStringLiteral("role")).toString() != QStringLiteral("tool")) continue;
+        ++results;
+        const QJsonObject result = QJsonDocument::fromJson(message.value(QStringLiteral("content")).toString().toUtf8()).object();
+        if (result.value(QStringLiteral("status")).toString() == QStringLiteral("rejected")) ++rejected;
+    }
+    QCOMPARE(results, calls.size());
+    QCOMPARE(rejected, 2);
+}
+
+void AIDiagnosticControllerTest::_approvalRejectionCompletesBatch_test()
+{
+    LocalAIEndpoint endpoint({completion(QJsonObject{{QStringLiteral("content"), QStringLiteral("已保留全部工具结果")}})});
+    QVERIFY(endpoint.isListening());
+    Vehicle vehicle(MAV_AUTOPILOT_PX4, MAV_TYPE_QUADROTOR);
+    AIDiagnosticController controller;
+    _prepareToolConversation(controller, &vehicle);
+    const QJsonArray calls{
+        toolCall(QStringLiteral("request_mavlink_message"), QJsonObject{{QStringLiteral("message_id"), 24}}, QStringLiteral("confirm")),
+        toolCall(QStringLiteral("query_sensor_status"), QJsonObject{{QStringLiteral("sensor_type"), QStringLiteral("gps")}}, QStringLiteral("console")),
+        toolCall(QStringLiteral("get_link_status"), QJsonObject(), QStringLiteral("local"))
+    };
+    controller._pendingMessages.append(QJsonObject{{QStringLiteral("role"), QStringLiteral("assistant")}, {QStringLiteral("tool_calls"), calls}});
+    controller._startToolExecution(calls);
+    QVERIFY(controller.pendingActionAvailable());
+    QSignalSpy answers(&controller, &AIDiagnosticController::answerReady);
+    controller.rejectPendingAction();
+    QTRY_COMPARE_WITH_TIMEOUT(answers.count(), 1, 5000);
+    QCOMPARE(endpoint.requests.size(), 1);
+    QSet<QString> ids;
+    for (const QJsonValue &value : endpoint.requests.first().value(QStringLiteral("messages")).toArray()) {
+        const QJsonObject message = value.toObject();
+        if (message.value(QStringLiteral("role")).toString() == QStringLiteral("tool")) ids.insert(message.value(QStringLiteral("tool_call_id")).toString());
+    }
+    QCOMPARE(ids, QSet<QString>({QStringLiteral("confirm"), QStringLiteral("console"), QStringLiteral("local")}));
+}
+
+void AIDiagnosticControllerTest::_malformedToolCallsAndStreamBounds_test()
+{
+    AIDiagnosticController controller;
+    Vehicle vehicle(MAV_AUTOPILOT_PX4, MAV_TYPE_QUADROTOR);
+    _prepareToolConversation(controller, &vehicle);
+    QSignalSpy failures(&controller, &AIDiagnosticController::requestFailed);
+    controller._handleAssistantReply(QJsonObject{{QStringLiteral("tool_calls"), QJsonArray{
+        toolCall(QStringLiteral("get_health_report")), toolCall(QStringLiteral("get_link_status"))}}});
+    QCOMPARE(failures.count(), 1);
+    QVERIFY(!controller.busy());
+    QVERIFY(!controller._reply);
+    for (const QJsonValue &index : {QJsonValue(-1), QJsonValue(1000000000), QJsonValue(1.5), QJsonValue(QStringLiteral("0"))}) {
+        controller._resetStreamState();
+        controller._applyStreamChunk(QJsonObject{{QStringLiteral("choices"), QJsonArray{QJsonObject{
+            {QStringLiteral("delta"), QJsonObject{{QStringLiteral("tool_calls"), QJsonArray{QJsonObject{{QStringLiteral("index"), index}}}}}}
+        }}}});
+        QVERIFY(!controller._streamErrorText.isEmpty());
+        QVERIFY(controller._streamToolCalls.isEmpty());
+    }
 }
 
 void AIDiagnosticControllerTest::_assistantPagesLoad_test()

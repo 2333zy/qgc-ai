@@ -45,6 +45,11 @@ private slots:
     void _toolBatchApprovalPreservesRemainingCalls_test();
     void _messageIntervalBoundsAndAck_test();
     void _messageIntervalRestoreSurvivesController_test();
+    void _multiRoundToolConversation_test();
+    void _automaticQueriesKeepToolLoop_test();
+    void _toolRoundAndBatchBudgets_test();
+    void _approvalRejectionCompletesBatch_test();
+    void _malformedToolCallsAndStreamBounds_test();
     void _px4ProviderBoundaryAndPolicy_test();
     void _vehicleSwitchAndStaleEventIsolation_test();
     void _externalVisionInputPresentButNotConfigured_test();
@@ -55,4 +60,5 @@ private slots:
 
 private:
     QJsonObject _immediateToolResult(AIDiagnosticController &controller, const QString &name, const QJsonObject &arguments = QJsonObject());
+    void _prepareToolConversation(AIDiagnosticController &controller, Vehicle *vehicle);
 };
