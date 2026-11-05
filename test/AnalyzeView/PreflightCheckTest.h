@@ -1,0 +1,18 @@
+#pragma once
+
+#include "UnitTest.h"
+
+class PreflightCheckTest : public UnitTest
+{
+    Q_OBJECT
+private slots:
+    void _batteryThreshold_data();
+    void _batteryThreshold();
+    void _missingAndStaleBattery_data();
+    void _missingAndStaleBattery();
+    void _reportedBatteryFaults_data();
+    void _reportedBatteryFaults();
+    void _prerequisites();
+    void _multipleBatteriesAndIncompleteEvidence();
+    void _batteryTelemetryAdapter();
+};

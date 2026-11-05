@@ -17,6 +17,8 @@ target_sources(${CMAKE_PROJECT_NAME}
         AIDiagnosticController.cc
         AIDiagnosticController.h
         AIDiagnosticProvider.h
+        PreflightCheckEngine.cc
+        PreflightCheckEngine.h
         AIProviderPreset.cc
         AIProviderPreset.h
         PX4DiagnosticEvidence.cc
