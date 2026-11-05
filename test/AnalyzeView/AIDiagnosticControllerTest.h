@@ -38,6 +38,8 @@ private slots:
     void _linkStatusConnectedAndLost_test();
     void _sensorConsoleCaptureStates_test();
     void _sensorConsoleGpsEvidence_test();
+    void _consoleParameterExactValue_test();
+    void _consoleParameterComponentBoundary_test();
     void _px4ProviderBoundaryAndPolicy_test();
     void _vehicleSwitchAndStaleEventIsolation_test();
     void _externalVisionInputPresentButNotConfigured_test();

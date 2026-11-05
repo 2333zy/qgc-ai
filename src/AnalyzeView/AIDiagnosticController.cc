@@ -931,7 +931,7 @@ QJsonArray AIDiagnosticController::_buildToolDefinitions() const
             { QStringLiteral("type"), QStringLiteral("function") },
             { QStringLiteral("function"), QJsonObject{
                 { QStringLiteral("name"), QStringLiteral("query_px4_param") },
-                { QStringLiteral("description"), QStringLiteral("Read one PX4 parameter using a restricted param show command. This never changes parameters. EKF2_EV_CTRL is the external-vision configuration evidence source when it is available.") },
+                { QStringLiteral("description"), QStringLiteral("Read one parameter on the flight controller with whitelisted param show while disarmed. Only the vehicle default component is supported (-1 or omit component_id). Requires an exact numeric value; wrong/missing/truncated output is not success. Returns raw value without assuming units. Use get_parameter for cached metadata; never writes parameters.") },
                 { QStringLiteral("parameters"), parameterReadParameters }
             } }
         }
@@ -1298,6 +1298,10 @@ bool AIDiagnosticController::_buildAIToolCommand(const QJsonObject &toolCall, Pe
         if (vehicle->firmwareType() != MAV_AUTOPILOT_PX4) {
             return reject(tr("The read-only PX4 shell diagnostic tools only support PX4 vehicles."), command);
         }
+        const int componentId = arguments.value(QStringLiteral("component_id")).toInt(ParameterManager::defaultComponentId);
+        if (componentId != ParameterManager::defaultComponentId && componentId != vehicle->defaultComponentId()) {
+            return reject(QStringLiteral("PX4 console parameter queries only target the vehicle default component. Use get_parameter to read another loaded component."), command);
+        }
         if (PX4DiagnosticEvidence::consoleQueryAvailability(vehicle->armed(), vehicle->flying(), vehicle->vehicleLinkManager()->communicationLost()) == PX4DiagnosticEvidence::ConsoleQueryAvailability::ArmedOrFlying) {
             return reject(tr("The vehicle is armed or flying, so automatic PX4 console diagnostics were skipped. Use the provided QGroundControl telemetry snapshot instead."), command);
         }
@@ -1305,6 +1309,7 @@ bool AIDiagnosticController::_buildAIToolCommand(const QJsonObject &toolCall, Pe
             return reject(tr("Vehicle communication is currently lost."), command);
         }
         builtCommand.arguments.insert(QStringLiteral("param_name"), paramName);
+        builtCommand.arguments.insert(QStringLiteral("component_id"), vehicle->defaultComponentId());
         builtCommand.executionKind = ToolExecutionConsole;
         builtCommand.command = command;
     } else if (toolName == QStringLiteral("request_mavlink_message")) {
@@ -1936,27 +1941,55 @@ QJsonObject AIDiagnosticController::_consoleToolResult(const PendingConsoleToolC
             else if (status != QStringLiteral("stale") && layer.value(QStringLiteral("state")).toString() != QStringLiteral("confirmed")) status = QStringLiteral("partial");
         }
     }
+    QJsonObject parameterData;
+    if (toolCommand.toolName == QStringLiteral("query_px4_param")) {
+        const QString name = toolCommand.arguments.value(QStringLiteral("param_name")).toString();
+        const QRegularExpression valueLine(QStringLiteral("(?m)^[ \\tx+*]*%1(?:[ \\t]*\\[[^\\]\\r\\n]*\\])?[ \\t]*:[ \\t]*([^\\r\\n]+)$")
+            .arg(QRegularExpression::escape(name)));
+        QRegularExpressionMatchIterator values = valueLine.globalMatch(payload);
+        int valueCount = 0;
+        QString rawValueText;
+        while (values.hasNext()) {
+            rawValueText = values.next().captured(1).trimmed();
+            ++valueCount;
+        }
+        bool numeric = false;
+        const double number = rawValueText.toDouble(&numeric);
+        const bool valid = valueCount == 1 && numeric && std::isfinite(number) && !outputTruncated;
+        parameterData.insert(QStringLiteral("paramName"), name);
+        parameterData.insert(QStringLiteral("componentId"), _requestVehicle ? QJsonValue(_requestVehicle->defaultComponentId()) : QJsonValue(QJsonValue::Null));
+        parameterData.insert(QStringLiteral("matchingValueCount"), valueCount);
+        parameterData.insert(QStringLiteral("valueValid"), valid);
+        parameterData.insert(QStringLiteral("rawValue"), valid ? QJsonValue(number) : QJsonValue(QJsonValue::Null));
+        parameterData.insert(QStringLiteral("rawValueText"), rawValueText);
+        parameterData.insert(QStringLiteral("rawUnits"), QJsonValue(QJsonValue::Null));
+        if (!valid && (status == QStringLiteral("ok") || status == QStringLiteral("partial"))) status = QStringLiteral("partial");
+    }
     QJsonObject result = _toolResultObject(toolCommand.toolCallId, toolCommand.toolName, toolCommand.arguments, status,
         QStringLiteral("Bounded PX4 console capture. Inspect status and structured evidence; the capture window ending does not establish command success or aircraft health."),
         toolCommand.command, output, outputTruncated);
     result.insert(QStringLiteral("outputTruncated"), outputTruncated);
-    result.insert(QStringLiteral("data"), QJsonObject{
+    QJsonObject data{
         {QStringLiteral("captureWindowMs"), kConsoleCommandTimeoutMsec},
         {QStringLiteral("promptObserved"), promptSeen},
         {QStringLiteral("payloadAvailable"), !payload.isEmpty()},
         {QStringLiteral("source"), QStringLiteral("px4_console")}
-    });
+    };
+    for (auto it = parameterData.begin(); it != parameterData.end(); ++it) data.insert(it.key(), it.value());
+    result.insert(QStringLiteral("data"), data);
     if (!evidence.isEmpty()) result.insert(QStringLiteral("diagnosticEvidence"), evidence);
     return result;
 }
 
 void AIDiagnosticController::_finishActiveConsoleToolCommand()
 {
+    if (_activeConsoleToolCommand.toolCallId.isEmpty()) return;
     _consoleCommandTimer.stop();
     if (_consoleDataConnection) {
         (void) disconnect(_consoleDataConnection);
         _consoleDataConnection = QMetaObject::Connection();
     }
+    _sendSerialData(QByteArray(), true);
 
     bool outputTruncated = _activeConsoleOutputTruncated;
     const QString output = _cleanConsoleOutput(_activeConsoleOutput, &outputTruncated);

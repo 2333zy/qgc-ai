@@ -436,6 +436,63 @@ void AIDiagnosticControllerTest::_sensorConsoleGpsEvidence_test()
     QVERIFY(gps.value(QStringLiteral("observations")).toObject().value(QStringLiteral("horizontalAccuracyM")).isNull());
 }
 
+void AIDiagnosticControllerTest::_consoleParameterExactValue_test()
+{
+    AIDiagnosticController controller;
+    const auto command = controller._makeParamToolCommand(QStringLiteral("parameter_call"), QStringLiteral("EKF2_EV_CTRL"));
+    const QList<QPair<QString, double>> valid{
+        {QStringLiteral("EKF2_EV_CTRL: 0\nnsh>"), 0},
+        {QStringLiteral("x + EKF2_EV_CTRL [123,456] : 15\nnsh>"), 15}
+    };
+    for (const auto &sample : valid) {
+        const QJsonObject result = controller._consoleToolResult(command, sample.first, false);
+        QCOMPARE(result.value(QStringLiteral("status")).toString(), QStringLiteral("ok"));
+        const QJsonObject data = result.value(QStringLiteral("data")).toObject();
+        QCOMPARE(data.value(QStringLiteral("rawValue")).toDouble(), sample.second);
+        QVERIFY(data.value(QStringLiteral("valueValid")).toBool());
+        QVERIFY(data.value(QStringLiteral("rawUnits")).isNull());
+    }
+    const auto floatCommand = controller._makeParamToolCommand(QStringLiteral("float_call"), QStringLiteral("MPC_XY_VEL_MAX"));
+    const QJsonObject floatResult = controller._consoleToolResult(floatCommand, QStringLiteral("* MPC_XY_VEL_MAX: 7.5e+0\npxh>"), false);
+    QCOMPARE(floatResult.value(QStringLiteral("status")).toString(), QStringLiteral("ok"));
+    QCOMPARE(floatResult.value(QStringLiteral("data")).toObject().value(QStringLiteral("rawValue")).toDouble(), 7.5);
+    for (const QString &output : {
+        QStringLiteral("EKF2_EV_CTRL_EXTRA: 15\nnsh>"),
+        QStringLiteral("OTHER_PARAM: 15\nnsh>"),
+        QStringLiteral("EKF2_EV_CTRL: nan\nnsh>"),
+        QStringLiteral("EKF2_EV_CTRL: 1e999\nnsh>"),
+        QStringLiteral("EKF2_EV_CTRL: 1\nEKF2_EV_CTRL: 2\nnsh>")}) {
+        const QJsonObject result = controller._consoleToolResult(command, output, false);
+        QCOMPARE(result.value(QStringLiteral("status")).toString(), QStringLiteral("partial"));
+        QVERIFY(result.value(QStringLiteral("data")).toObject().value(QStringLiteral("rawValue")).isNull());
+    }
+    QJsonObject result = controller._consoleToolResult(command, QStringLiteral("EKF2_EV_CTRL: 123"), true);
+    QCOMPARE(result.value(QStringLiteral("status")).toString(), QStringLiteral("partial"));
+    QVERIFY(result.value(QStringLiteral("data")).toObject().value(QStringLiteral("rawValue")).isNull());
+    result = controller._consoleToolResult(command, QStringLiteral("param show EKF2_EV_CTRL\nnsh>"), false);
+    QCOMPARE(result.value(QStringLiteral("status")).toString(), QStringLiteral("timeout"));
+    result = controller._consoleToolResult(command, QStringLiteral("ERROR [param] Parameter EKF2_EV_CTRL not found\nnsh>"), false);
+    QCOMPARE(result.value(QStringLiteral("status")).toString(), QStringLiteral("unavailable"));
+}
+
+void AIDiagnosticControllerTest::_consoleParameterComponentBoundary_test()
+{
+    AIDiagnosticController controller;
+    Vehicle vehicle(MAV_AUTOPILOT_PX4, MAV_TYPE_QUADROTOR);
+    controller._bindRequestVehicle(&vehicle);
+    AIDiagnosticController::PendingConsoleToolCommand command;
+    QJsonObject result;
+    QVERIFY(controller._buildAIToolCommand(toolCall(QStringLiteral("query_px4_param"),
+        QJsonObject{{QStringLiteral("param_name"), QStringLiteral("ekf2_ev_ctrl")}}), &command, &result));
+    QCOMPARE(command.command, QStringLiteral("param show EKF2_EV_CTRL"));
+    QCOMPARE(command.arguments.value(QStringLiteral("component_id")).toInt(), vehicle.defaultComponentId());
+    QVERIFY(!controller._buildAIToolCommand(toolCall(QStringLiteral("query_px4_param"),
+        QJsonObject{{QStringLiteral("param_name"), QStringLiteral("EKF2_EV_CTRL")}, {QStringLiteral("component_id"), 42}}), &command, &result));
+    QCOMPARE(result.value(QStringLiteral("status")).toString(), QStringLiteral("rejected"));
+    QVERIFY(!controller._buildAIToolCommand(toolCall(QStringLiteral("query_px4_param"),
+        QJsonObject{{QStringLiteral("param_name"), QStringLiteral("EKF2_EV_CTRL; reboot")}}), &command, &result));
+}
+
 void AIDiagnosticControllerTest::_assistantPagesLoad_test()
 {
     QQmlEngine engine;
