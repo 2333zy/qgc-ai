@@ -23,7 +23,7 @@ EventHandler::EventHandler(QObject* parent, const QString& profile, handle_event
     _compid(componentId)
 {
     auto error_cb = [componentId, this](int num_events_lost) {
-        _healthAndArmingChecks.reset();
+        invalidateHealthAndArmingChecks();
         qCWarning(EventsLog) << "Events got lost:" << num_events_lost << "comp_id:" << componentId;
     };
 
@@ -91,6 +91,14 @@ void EventHandler::gotEvent(const mavlink_event_t& event)
 void EventHandler::handleEvents(const mavlink_message_t& message)
 {
     _protocol->processMessage(message);
+}
+
+void EventHandler::invalidateHealthAndArmingChecks()
+{
+    _healthAndArmingChecksValid = false;
+    _healthAndArmingChecks.reset();
+    _pendingEvents.clear();
+    emit healthAndArmingChecksInvalidated();
 }
 
 void EventHandler::setMetadata(const QString &metadataJsonFileName)

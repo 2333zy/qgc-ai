@@ -165,21 +165,31 @@ QJsonObject AIDiagnosticContextBuilder::buildHealthAndArmingCheckReport(Vehicle 
     }
 
     HealthAndArmingCheckReport *report = vehicle->healthAndArmingCheckReport();
-    object.insert(QStringLiteral("available"), report->supported());
+    const bool valid = report->valid();
+    object.insert(QStringLiteral("available"), valid);
     object.insert(QStringLiteral("supported"), report->supported());
-    object.insert(QStringLiteral("canArm"), report->supported() ? QJsonValue(report->canArm()) : QJsonValue(QJsonValue::Null));
+    object.insert(QStringLiteral("cacheValid"), valid);
+    object.insert(QStringLiteral("modeGroup"), valid ? QJsonValue(report->currentModeGroup()) : QJsonValue(QJsonValue::Null));
+    object.insert(QStringLiteral("canArm"), valid ? QJsonValue(report->canArm()) : QJsonValue(QJsonValue::Null));
     object.insert(QStringLiteral("canTakeoffAvailable"), report->takeoffCheckAvailable());
     object.insert(QStringLiteral("canTakeoff"), report->takeoffCheckAvailable() ? QJsonValue(report->canTakeoff()) : QJsonValue(QJsonValue::Null));
     object.insert(QStringLiteral("canStartMissionAvailable"), report->missionCheckAvailable());
     object.insert(QStringLiteral("canStartMission"), report->missionCheckAvailable() ? QJsonValue(report->canStartMission()) : QJsonValue(QJsonValue::Null));
-    object.insert(QStringLiteral("hasWarningsOrErrors"), report->supported() ? QJsonValue(report->hasWarningsOrErrors()) : QJsonValue(QJsonValue::Null));
-    object.insert(QStringLiteral("gpsState"), report->supported() && !report->gpsState().isEmpty() ? QJsonValue(report->gpsState()) : QJsonValue(QJsonValue::Null));
+    object.insert(QStringLiteral("hasWarningsOrErrors"), valid ? QJsonValue(report->hasWarningsOrErrors()) : QJsonValue(QJsonValue::Null));
+    object.insert(QStringLiteral("gpsState"), valid && !report->gpsState().isEmpty() ? QJsonValue(report->gpsState()) : QJsonValue(QJsonValue::Null));
     object.insert(QStringLiteral("flightMode"), vehicle->flightMode());
-    object.insert(QStringLiteral("freshness"), QJsonObject{{QStringLiteral("state"), QStringLiteral("unknown")}});
+    object.insert(QStringLiteral("freshness"), QJsonObject{
+        {QStringLiteral("state"), valid ? QStringLiteral("event_state") : QStringLiteral("missing")},
+        {QStringLiteral("decodedAtUtc"), report->lastReportDecodedAtUtc().isValid() ? QJsonValue(report->lastReportDecodedAtUtc().toString(Qt::ISODateWithMs)) : QJsonValue(QJsonValue::Null)},
+        {QStringLiteral("ageSinceDecodeMs"), report->reportAgeSinceDecodeMs() >= 0 ? QJsonValue(report->reportAgeSinceDecodeMs()) : QJsonValue(QJsonValue::Null)},
+        {QStringLiteral("receivedAtUtc"), QJsonValue(QJsonValue::Null)},
+        {QStringLiteral("ageMs"), QJsonValue(QJsonValue::Null)},
+        {QStringLiteral("semantics"), QStringLiteral("Event-driven cached state, invalidated on link loss or event-stream reset. Decode time is not telemetry reception time; unchanged reports need not be sent periodically.")}
+    });
     object.insert(QStringLiteral("semanticBoundary"), QStringLiteral("Cached PX4 checks for known mode groups only. Null permissions are unknown. A supported report or canTakeoff=true is not a complete preflight clearance."));
 
     QJsonArray problems;
-    if (QmlObjectListModel *problemModel = report->problemsForCurrentMode()) {
+    if (QmlObjectListModel *problemModel = valid ? report->problemsForCurrentMode() : nullptr) {
         for (int i = 0; i < problemModel->count(); ++i) {
             const QObject *problem = problemModel->get(i);
             if (problem) {

@@ -15,4 +15,9 @@ private slots:
     void _prerequisites();
     void _multipleBatteriesAndIncompleteEvidence();
     void _batteryTelemetryAdapter();
+    void _healthPermissions_data();
+    void _healthPermissions();
+    void _healthModeAndProblems();
+    void _healthCacheLifecycle();
+    void _healthInvalidatedOnLinkLoss();
 };

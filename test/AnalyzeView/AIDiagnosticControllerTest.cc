@@ -383,7 +383,7 @@ void AIDiagnosticControllerTest::_healthReportUnknownPermissions_test()
     controller._bindRequestVehicle(&vehicle);
     HealthAndArmingCheckReport *report = vehicle.healthAndArmingCheckReport();
     QVERIFY(!report->supported());
-    QVERIFY(report->canTakeoff()); // Internal default must not become evidence.
+    QVERIFY(!report->canTakeoff()); // Unknown mode groups must not expose the internal true default.
     QJsonObject result = _immediateToolResult(controller, QStringLiteral("get_health_report"));
     QCOMPARE(result.value(QStringLiteral("status")).toString(), QStringLiteral("unavailable"));
     QJsonObject data = result.value(QStringLiteral("data")).toObject();

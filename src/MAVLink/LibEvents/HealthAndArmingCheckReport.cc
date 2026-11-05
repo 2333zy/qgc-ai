@@ -35,7 +35,7 @@ HealthAndArmingCheckReport::~HealthAndArmingCheckReport()
 }
 
 void HealthAndArmingCheckReport::update(uint8_t compid, const events::HealthAndArmingChecks::Results& results,
-        int flightModeGroup)
+        int flightModeGroup, bool newReport)
 {
     if (compid != MAV_COMP_ID_AUTOPILOT1) {
         // only autopilot supported atm
@@ -43,9 +43,21 @@ void HealthAndArmingCheckReport::update(uint8_t compid, const events::HealthAndA
     }
     if (flightModeGroup == -1) {
         qWarning() << "Flight mode group not set";
+        invalidate();
+        return;
+    }
+    // Changing modes re-evaluates cached events; it cannot revive an invalid
+    // report or claim that new telemetry has arrived.
+    if (!newReport && !_cacheValid) {
         return;
     }
     _supported = true;
+    _cacheValid = true;
+    _currentModeGroup = flightModeGroup;
+    if (newReport) {
+        _lastReportDecodedAtUtc = QDateTime::currentDateTimeUtc();
+        _reportDecodedAge.start();
+    }
 
     _problemsForCurrentMode->clearAndDeleteContents();
     _hasWarningsOrErrors = false;
@@ -64,6 +76,7 @@ void HealthAndArmingCheckReport::update(uint8_t compid, const events::HealthAndA
     }
 
     _canArm = results.canArm(flightModeGroup);
+    _evaluatedMissionModeGroup = _missionModeGroup;
     if (_missionModeGroup != -1) {
         // TODO: use results.canRun(_missionModeGroup) while armed
         _canStartMission = results.canArm(_missionModeGroup);
@@ -71,10 +84,12 @@ void HealthAndArmingCheckReport::update(uint8_t compid, const events::HealthAndA
     if (_takeoffModeGroup != -1) {
         _canTakeoff = results.canArm(_takeoffModeGroup);
     }
+    _evaluatedTakeoffModeGroup = _takeoffModeGroup;
 
     const auto& healthComponents = results.healthComponents().health_components;
 
     // GPS state
+    _gpsState.clear();
     const auto gpsStateIter = healthComponents.find("gps");
     if (gpsStateIter != healthComponents.end()) {
         const events::HealthAndArmingChecks::HealthComponent& gpsState = gpsStateIter->second;
@@ -90,8 +105,20 @@ void HealthAndArmingCheckReport::update(uint8_t compid, const events::HealthAndA
     emit updated();
 }
 
+void HealthAndArmingCheckReport::invalidate()
+{
+    if (!_cacheValid) return;
+    _cacheValid = false;
+    _currentModeGroup = -1;
+    _evaluatedTakeoffModeGroup = -1;
+    _evaluatedMissionModeGroup = -1;
+    emit updated();
+}
+
 void HealthAndArmingCheckReport::setModeGroups(int takeoffModeGroup, int missionModeGroup)
 {
+    if (_takeoffModeGroup == takeoffModeGroup && _missionModeGroup == missionModeGroup) return;
     _takeoffModeGroup = takeoffModeGroup;
     _missionModeGroup = missionModeGroup;
+    emit updated();
 }

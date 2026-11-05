@@ -36,6 +36,7 @@ public:
 
     const events::HealthAndArmingChecks::Results& healthAndArmingCheckResults() const { return _healthAndArmingChecks.results(); }
     bool healthAndArmingCheckResultsValid() const { return _healthAndArmingChecksValid; }
+    void invalidateHealthAndArmingChecks();
 
     int getModeGroup(int32_t customMode);
 
@@ -46,6 +47,7 @@ public:
 
 signals:
     void healthAndArmingChecksUpdated();
+    void healthAndArmingChecksInvalidated();
 
 private:
     void gotEvent(const mavlink_event_t& event);

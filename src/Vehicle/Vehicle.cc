@@ -287,6 +287,19 @@ void Vehicle::_commonInit()
     _ftpManager                     = new FTPManager                    (this);
 
     _vehicleLinkManager             = new VehicleLinkManager            (this);
+    connect(_vehicleLinkManager, &VehicleLinkManager::communicationLostChanged, this, [this](bool lost) {
+        if (!lost) return;
+        _healthAndArmingCheckReport.invalidate();
+        for (const QSharedPointer<EventHandler> &handler : std::as_const(_events)) {
+            handler->invalidateHealthAndArmingChecks();
+        }
+    });
+    connect(_vehicleLinkManager, &VehicleLinkManager::allLinksRemoved, this, [this] {
+        _healthAndArmingCheckReport.invalidate();
+        for (const QSharedPointer<EventHandler> &handler : std::as_const(_events)) {
+            handler->invalidateHealthAndArmingChecks();
+        }
+    });
 
     connect(_standardModes, &StandardModes::modesUpdated, this, &Vehicle::flightModesChanged);
 
@@ -1264,6 +1277,9 @@ EventHandler& Vehicle::_eventHandler(uint8_t compid)
         eventData = _events.insert(compid, eventHandler);
 
         // connect health and arming check updates
+        connect(eventHandler.data(), &EventHandler::healthAndArmingChecksInvalidated, this, [compid, this]() {
+            if (compid == MAV_COMP_ID_AUTOPILOT1) _healthAndArmingCheckReport.invalidate();
+        });
         connect(eventHandler.data(), &EventHandler::healthAndArmingChecksUpdated, this, [compid, this]() {
             const QSharedPointer<EventHandler>& eventHandler = _events[compid];
             _healthAndArmingCheckReport.update(compid, eventHandler->healthAndArmingCheckResults(),
@@ -1273,7 +1289,7 @@ EventHandler& Vehicle::_eventHandler(uint8_t compid)
             const QSharedPointer<EventHandler>& eventHandler = _events[compid];
             if (eventHandler->healthAndArmingCheckResultsValid()) {
                 _healthAndArmingCheckReport.update(compid, eventHandler->healthAndArmingCheckResults(),
-                                                   eventHandler->getModeGroup(_has_custom_mode_user_intention ? _custom_mode_user_intention : _custom_mode));
+                                                   eventHandler->getModeGroup(_has_custom_mode_user_intention ? _custom_mode_user_intention : _custom_mode), false);
             }
         });
     }

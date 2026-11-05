@@ -144,6 +144,66 @@ QJsonObject batteryItem(const QJsonObject &battery, const PreflightCheckEngine::
                 text("Check the battery connection and charge; obtain fresh telemetry and run the check again."));
 }
 
+QJsonObject healthItem(const QJsonObject &snapshot, const QString &prerequisite)
+{
+    const QJsonObject report = snapshot.value(QStringLiteral("healthAndArmingCheckReport")).toObject();
+    const QJsonObject freshness = report.value(QStringLiteral("freshness")).toObject();
+    const QString mode = snapshot.value(QStringLiteral("core")).toObject().value(QStringLiteral("flightMode")).toString();
+    QStringList blocks, missing, warnings;
+    QJsonArray values;
+    const auto permission = [&values, &freshness](const QString &key, const QString &label, const QJsonValue &value) {
+        values.append(QJsonObject{{QStringLiteral("label"), label}, {QStringLiteral("source"), QStringLiteral("PX4 healthAndArmingCheckReport.") + key},
+            {QStringLiteral("value"), value.isUndefined() ? QJsonValue(QJsonValue::Null) : value}, {QStringLiteral("units"), QString()},
+            {QStringLiteral("displayValue"), value.isBool() ? (value.toBool() ? text("Allowed") : text("Not allowed")) : text("Unknown")},
+            {QStringLiteral("freshness"), freshness}});
+    };
+    permission(QStringLiteral("canArm"), text("Arming in the current mode"), report.value(QStringLiteral("canArm")));
+    permission(QStringLiteral("canTakeoff"), text("Takeoff-mode arming checks"), report.value(QStringLiteral("canTakeoff")));
+    values.append(QJsonObject{{QStringLiteral("label"), text("Flight mode")}, {QStringLiteral("source"), QStringLiteral("QGC flightMode")},
+        {QStringLiteral("value"), mode}, {QStringLiteral("displayValue"), mode.isEmpty() ? text("Unknown") : mode}, {QStringLiteral("units"), QString()}});
+
+    if (!prerequisite.isEmpty()) {
+        missing.append(prerequisite);
+    } else if (!report.value(QStringLiteral("available")).toBool() || !report.value(QStringLiteral("supported")).toBool()
+               || !report.value(QStringLiteral("cacheValid")).toBool()
+               || freshness.value(QStringLiteral("state")).toString() != QStringLiteral("event_state")) {
+        missing.append(text("A valid PX4 health and arming report is not available for this connection."));
+    } else if (mode.isEmpty() || report.value(QStringLiteral("flightMode")).toString() != mode
+               || !finiteNumber(report.value(QStringLiteral("modeGroup"))) || report.value(QStringLiteral("modeGroup")).toInt(-1) < 0) {
+        missing.append(text("The health report cannot be associated with the current flight mode."));
+    } else {
+        const QJsonValue canArm = report.value(QStringLiteral("canArm"));
+        const QJsonValue canTakeoff = report.value(QStringLiteral("canTakeoff"));
+        if (!canArm.isBool()) missing.append(text("Arming permission for the current mode is unknown."));
+        else if (!canArm.toBool()) blocks.append(text("PX4 does not allow arming in the current mode."));
+        if (!report.value(QStringLiteral("canTakeoffAvailable")).toBool() || !canTakeoff.isBool()) {
+            missing.append(text("The takeoff-mode check group or its permission is unknown."));
+        } else if (!canTakeoff.toBool()) {
+            blocks.append(text("PX4 reports that takeoff-mode arming checks have not passed."));
+        }
+        const QJsonArray problems = report.value(QStringLiteral("problemsForCurrentMode")).toArray();
+        for (const QJsonValue &value : problems) {
+            const QJsonObject problem = value.toObject();
+            const QString message = problem.value(QStringLiteral("message")).toString();
+            const QString description = problem.value(QStringLiteral("description")).toString();
+            values.append(QJsonObject{{QStringLiteral("label"), text("Reported problem")},
+                {QStringLiteral("source"), QStringLiteral("PX4 healthAndArmingCheckReport.problemsForCurrentMode")},
+                {QStringLiteral("value"), problem}, {QStringLiteral("units"), QString()},
+                {QStringLiteral("displayValue"), message + (description.isEmpty() ? QString() : QStringLiteral("\n") + description)},
+                {QStringLiteral("freshness"), freshness}});
+            const QString severity = problem.value(QStringLiteral("severity")).toString();
+            if (severity == QStringLiteral("error")) blocks.append(message.isEmpty() ? text("PX4 reports a health error.") : message);
+            else if (severity == QStringLiteral("warning")) warnings.append(message.isEmpty() ? text("PX4 reports a health warning.") : message);
+        }
+        if (report.value(QStringLiteral("hasWarningsOrErrors")).toBool() && blocks.isEmpty() && warnings.isEmpty()) {
+            warnings.append(text("PX4 reports warnings or errors without an available detailed message."));
+        }
+    }
+    return item(QStringLiteral("health"), text("Flight-controller health"),
+                text("A valid report for the current mode, known arming and takeoff permissions, and no reported warnings or errors."),
+                values, blocks, missing, warnings, text("Review the original PX4 problems and resolve them using the aircraft's normal procedure, then run the check again."));
+}
+
 } // namespace
 
 QString PreflightCheckEngine::statusText(const QString &status)
@@ -165,6 +225,7 @@ QJsonObject PreflightCheckEngine::evaluate(const QJsonObject &snapshot, const Pr
                           QJsonArray(), QStringList(), QStringList{prerequisite.isEmpty() ? text("No battery telemetry has been received.") : prerequisite},
                           QStringList(), text("Check the battery connection and wait for battery telemetry, then run the check again.")));
     }
+    items.append(healthItem(snapshot, prerequisite));
 
     int passed = 0, warning = 0, blocked = 0, incomplete = 0, missingEvidence = 0;
     for (const QJsonValue &value : items) {
@@ -186,7 +247,7 @@ QJsonObject PreflightCheckEngine::evaluate(const QJsonObject &snapshot, const Pr
         {QStringLiteral("profile"), QJsonObject{{QStringLiteral("id"), profile.id}, {QStringLiteral("version"), profile.version},
             {QStringLiteral("trial"), true}, {QStringLiteral("minimumBatteryPercent"), profile.minimumBatteryPercent},
             {QStringLiteral("maximumTelemetryAgeMs"), profile.maximumTelemetryAgeMs}, {QStringLiteral("packVoltageThresholdEnabled"), false}}},
-        {QStringLiteral("scope"), QJsonObject{{QStringLiteral("coveredChecks"), QJsonArray{QStringLiteral("battery")}},
+        {QStringLiteral("scope"), QJsonObject{{QStringLiteral("coveredChecks"), QJsonArray{QStringLiteral("battery"), QStringLiteral("health")}},
             {QStringLiteral("completePreflight"), false}}},
         {QStringLiteral("summary"), QJsonObject{{QStringLiteral("status"), status}, {QStringLiteral("statusText"), statusText(status)},
             {QStringLiteral("passedCount"), passed}, {QStringLiteral("warningCount"), warning}, {QStringLiteral("blockedCount"), blocked},

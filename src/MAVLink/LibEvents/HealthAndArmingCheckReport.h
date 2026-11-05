@@ -12,6 +12,8 @@
 #include <libevents_includes.h>
 
 #include <QtCore/QObject>
+#include <QtCore/QDateTime>
+#include <QtCore/QElapsedTimer>
 #include <QtCore/QString>
 
 class QmlObjectListModel;
@@ -63,18 +65,23 @@ public:
     virtual ~HealthAndArmingCheckReport();
 
     bool supported() const { return _supported; }
-    bool canArm() const { return _canArm; }
-    bool canTakeoff() const { return _canTakeoff; }
-    bool canStartMission() const { return _canStartMission; }
+    bool canArm() const { return valid() && _canArm; }
+    bool canTakeoff() const { return takeoffCheckAvailable() && _canTakeoff; }
+    bool canStartMission() const { return missionCheckAvailable() && _canStartMission; }
     bool hasWarningsOrErrors() const { return _hasWarningsOrErrors; }
-    bool takeoffCheckAvailable() const { return _supported && _takeoffModeGroup >= 0; }
-    bool missionCheckAvailable() const { return _supported && _missionModeGroup >= 0; }
+    bool valid() const { return _supported && _cacheValid && _currentModeGroup >= 0; }
+    bool takeoffCheckAvailable() const { return valid() && _takeoffModeGroup >= 0 && _evaluatedTakeoffModeGroup == _takeoffModeGroup; }
+    bool missionCheckAvailable() const { return valid() && _missionModeGroup >= 0 && _evaluatedMissionModeGroup == _missionModeGroup; }
+    int currentModeGroup() const { return _currentModeGroup; }
+    QDateTime lastReportDecodedAtUtc() const { return _lastReportDecodedAtUtc; }
+    qint64 reportAgeSinceDecodeMs() const { return _reportDecodedAge.isValid() ? _reportDecodedAge.elapsed() : -1; }
 
     const QString& gpsState() const { return _gpsState; }
 
     QmlObjectListModel* problemsForCurrentMode() { return _problemsForCurrentMode; }
 
-    void update(uint8_t compid, const events::HealthAndArmingChecks::Results& results, int flightModeGroup);
+    void update(uint8_t compid, const events::HealthAndArmingChecks::Results& results, int flightModeGroup, bool newReport = true);
+    void invalidate();
 
     void setModeGroups(int takeoffModeGroup, int missionModeGroup);
 
@@ -83,6 +90,12 @@ signals:
 
 private:
     bool _supported{false};
+    bool _cacheValid{false};
+    int _currentModeGroup{-1};
+    int _evaluatedTakeoffModeGroup{-1};
+    int _evaluatedMissionModeGroup{-1};
+    QDateTime _lastReportDecodedAtUtc;
+    QElapsedTimer _reportDecodedAge;
     bool _canArm{true}; ///< whether arming is possible for the current mode
     bool _canTakeoff{true};
     bool _canStartMission{true};
