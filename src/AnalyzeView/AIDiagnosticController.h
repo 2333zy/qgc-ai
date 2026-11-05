@@ -11,6 +11,7 @@
 
 #include <QtCore/QByteArray>
 #include <QtCore/QDateTime>
+#include <QtCore/QElapsedTimer>
 #include <QtCore/QJsonArray>
 #include <QtCore/QJsonObject>
 #include <QtCore/QJsonValue>
@@ -186,6 +187,11 @@ private:
     QNetworkAccessManager _networkManager;
     PX4DiagnosticProvider _px4Provider;
     QPointer<Vehicle> _requestVehicle;
+    QPointer<Vehicle> _observedVehicle;
+    QDateTime _lastVehicleMessageReceivedAt;
+    QElapsedTimer _lastVehicleMessageAge;
+    QDateTime _lastRadioStatusReceivedAt;
+    QElapsedTimer _lastRadioStatusAge;
     QNetworkReply *_reply = nullptr;
     QTimer _timeoutTimer;
     QTimer _consoleCommandTimer;

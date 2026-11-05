@@ -34,6 +34,8 @@ private slots:
     void _parameterReadStates_test();
     void _parameterSearchPagination_test();
     void _healthReportUnknownPermissions_test();
+    void _linkStatusUnknownFields_test();
+    void _linkStatusConnectedAndLost_test();
     void _px4ProviderBoundaryAndPolicy_test();
     void _vehicleSwitchAndStaleEventIsolation_test();
     void _externalVisionInputPresentButNotConfigured_test();

@@ -16,6 +16,7 @@
 #include "PX4DiagnosticProvider.h"
 #include "ParameterManager.h"
 #include "HealthAndArmingCheckReport.h"
+#include "VehicleLinkManager.h"
 #include "QGCMAVLink.h"
 #include "SettingsManager.h"
 #include "Vehicle.h"
@@ -331,6 +332,53 @@ void AIDiagnosticControllerTest::_healthReportUnknownPermissions_test()
     data = result.value(QStringLiteral("data")).toObject();
     QVERIFY(data.value(QStringLiteral("canTakeoff")).isBool());
     QVERIFY(!data.value(QStringLiteral("canTakeoff")).toBool());
+}
+
+void AIDiagnosticControllerTest::_linkStatusUnknownFields_test()
+{
+    AIDiagnosticController controller;
+    Vehicle vehicle(MAV_AUTOPILOT_PX4, MAV_TYPE_QUADROTOR);
+    controller._observeActiveVehicle(&vehicle);
+    controller._bindRequestVehicle(&vehicle);
+    QJsonObject result = _immediateToolResult(controller, QStringLiteral("get_link_status"));
+    QCOMPARE(result.value(QStringLiteral("status")).toString(), QStringLiteral("unavailable"));
+    QJsonObject data = result.value(QStringLiteral("data")).toObject();
+    QVERIFY(!data.value(QStringLiteral("primaryLinkAvailable")).toBool());
+    QVERIFY(data.value(QStringLiteral("mavlinkLossPercent")).isNull());
+    QVERIFY(data.value(QStringLiteral("telemetryRRSSI")).isNull());
+    QVERIFY(!data.value(QStringLiteral("radioStatusAvailable")).toBool());
+    mavlink_radio_status_t radio{};
+    mavlink_message_t message{};
+    mavlink_msg_radio_status_encode(1, MAV_COMP_ID_AUTOPILOT1, &message, &radio);
+    vehicle.mavlinkMessageReceived(message);
+    data = controller._buildLinkStatusJson(&vehicle);
+    QVERIFY(data.value(QStringLiteral("radioStatusAvailable")).toBool());
+    QCOMPARE(data.value(QStringLiteral("radioStatusFreshness")).toObject().value(QStringLiteral("state")).toString(), QStringLiteral("fresh"));
+    QVERIFY(data.value(QStringLiteral("telemetryRRSSI")).isDouble());
+    controller._observeActiveVehicle(nullptr);
+    data = controller._buildLinkStatusJson(&vehicle);
+    QVERIFY(!data.value(QStringLiteral("radioStatusAvailable")).toBool());
+    QVERIFY(data.value(QStringLiteral("telemetryRRSSI")).isNull());
+}
+
+void AIDiagnosticControllerTest::_linkStatusConnectedAndLost_test()
+{
+    _connectMockLink();
+    QVERIFY(_vehicle);
+    AIDiagnosticController controller;
+    controller._bindRequestVehicle(_vehicle);
+    QTRY_VERIFY_WITH_TIMEOUT(controller._lastVehicleMessageAge.isValid(), 3000);
+    QJsonObject result = _immediateToolResult(controller, QStringLiteral("get_link_status"));
+    QCOMPARE(result.value(QStringLiteral("status")).toString(), QStringLiteral("ok"));
+    QJsonObject data = result.value(QStringLiteral("data")).toObject();
+    QVERIFY(data.value(QStringLiteral("primaryLinkConnected")).toBool());
+    QVERIFY(!data.value(QStringLiteral("linkNames")).toArray().isEmpty());
+    QCOMPARE(data.value(QStringLiteral("lossPercentKind")).toString(), QStringLiteral("smoothed_cumulative_channel_loss"));
+    QVERIFY(data.value(QStringLiteral("measurementWindowMs")).isNull());
+    _mockLink->setCommLost(true);
+    QTRY_VERIFY_WITH_TIMEOUT(_vehicle->vehicleLinkManager()->communicationLost(), 7000);
+    result = _immediateToolResult(controller, QStringLiteral("get_link_status"));
+    QCOMPARE(result.value(QStringLiteral("status")).toString(), QStringLiteral("stale"));
 }
 
 void AIDiagnosticControllerTest::_assistantPagesLoad_test()

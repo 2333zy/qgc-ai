@@ -899,7 +899,7 @@ QJsonArray AIDiagnosticController::_buildToolDefinitions() const
             { QStringLiteral("type"), QStringLiteral("function") },
             { QStringLiteral("function"), QJsonObject{
                 { QStringLiteral("name"), QStringLiteral("get_link_status") },
-                { QStringLiteral("description"), QStringLiteral("Return MAVLink link, communication-loss, and packet loss status for the active vehicle.") },
+                { QStringLiteral("description"), QStringLiteral("Read actual links, communication loss and observed message age. Channel loss statistics are cumulative/smoothed, not a recent measurement window. Radio fields are null until RADIO_STATUS is observed; an unset zero or disabled communication-loss detection never proves a healthy link.") },
                 { QStringLiteral("parameters"), emptyParameters }
             } }
         },
@@ -1383,11 +1383,6 @@ QJsonObject AIDiagnosticController::_executeImmediateToolCommand(const PendingCo
 {
     Vehicle *vehicle = _requestVehicle.data();
 
-    auto okResult = [&](const QString &message, const QJsonValue &data) {
-        QJsonObject result = _toolResultObject(toolCommand.toolCallId, toolCommand.toolName, toolCommand.arguments, QStringLiteral("ok"), message);
-        result.insert(QStringLiteral("data"), data);
-        return result;
-    };
     auto errorResult = [&](const QString &message) {
         return _toolResultObject(toolCommand.toolCallId, toolCommand.toolName, toolCommand.arguments, QStringLiteral("error"), message);
     };
@@ -1622,7 +1617,15 @@ QJsonObject AIDiagnosticController::_executeImmediateToolCommand(const PendingCo
     }
 
     if (toolCommand.toolName == QStringLiteral("get_link_status")) {
-        return okResult(tr("QGroundControl MAVLink link status returned."), _buildLinkStatusJson(vehicle));
+        const QJsonObject data = _buildLinkStatusJson(vehicle);
+        const QString freshness = data.value(QStringLiteral("freshness")).toObject().value(QStringLiteral("state")).toString();
+        const QString status = !data.value(QStringLiteral("available")).toBool() ? QStringLiteral("unavailable")
+            : vehicle->vehicleLinkManager()->communicationLost() || freshness == QStringLiteral("stale") ? QStringLiteral("stale")
+            : freshness == QStringLiteral("unknown") ? QStringLiteral("partial") : QStringLiteral("ok");
+        QJsonObject result = _toolResultObject(toolCommand.toolCallId, toolCommand.toolName, toolCommand.arguments, status,
+            QStringLiteral("QGC link evidence. Read message/radio freshness separately and do not interpret cumulative packet loss as a recent-window rate."));
+        result.insert(QStringLiteral("data"), data);
+        return result;
     }
 
     return errorResult(tr("The requested AI tool is not implemented."));
@@ -2225,10 +2228,25 @@ void AIDiagnosticController::_observeActiveVehicle(Vehicle *vehicle)
         (void) disconnect(connection);
     }
     _activeVehicleStatusConnections.clear();
+    _observedVehicle = vehicle;
+    _lastVehicleMessageReceivedAt = QDateTime();
+    _lastVehicleMessageAge.invalidate();
+    _lastRadioStatusReceivedAt = QDateTime();
+    _lastRadioStatusAge.invalidate();
     if (!vehicle) {
         return;
     }
 
+    _activeVehicleStatusConnections.append(connect(vehicle, &Vehicle::mavlinkMessageReceived, this,
+        [this, vehicle](const mavlink_message_t &message) {
+            if (_observedVehicle != vehicle) return;
+            _lastVehicleMessageReceivedAt = QDateTime::currentDateTimeUtc();
+            _lastVehicleMessageAge.start();
+            if (message.msgid == MAVLINK_MSG_ID_RADIO_STATUS) {
+                _lastRadioStatusReceivedAt = _lastVehicleMessageReceivedAt;
+                _lastRadioStatusAge.start();
+            }
+        }));
     _activeVehicleStatusConnections.append(connect(vehicle, &Vehicle::armedChanged, this, [this](bool) {
         emit activeVehicleChanged();
     }));
@@ -2436,7 +2454,9 @@ QByteArray AIDiagnosticController::_formData(const QList<QPair<QString, QString>
 
 QJsonObject AIDiagnosticController::_buildVehicleSnapshot(Vehicle *vehicle) const
 {
-    return AIDiagnosticContextBuilder::buildVehicleSnapshot(vehicle, _px4Provider.diagnosticEvidence(vehicle));
+    QJsonObject snapshot = AIDiagnosticContextBuilder::buildVehicleSnapshot(vehicle, _px4Provider.diagnosticEvidence(vehicle));
+    snapshot.insert(QStringLiteral("linkStatus"), _buildLinkStatusJson(vehicle));
+    return snapshot;
 }
 
 QJsonObject AIDiagnosticController::_buildRequestContext(Vehicle *vehicle, const QString &consoleText, bool *consoleTextTruncated) const
@@ -2447,11 +2467,13 @@ QJsonObject AIDiagnosticController::_buildRequestContext(Vehicle *vehicle, const
         *consoleTextTruncated = truncated;
     }
 
-    return AIDiagnosticContextBuilder::buildContext(
+    QJsonObject context = AIDiagnosticContextBuilder::buildContext(
         vehicle,
         _px4Provider.diagnosticEvidence(vehicle),
         attachment,
         truncated);
+    context.insert(QStringLiteral("linkStatus"), _buildLinkStatusJson(vehicle));
+    return context;
 }
 
 QJsonObject AIDiagnosticController::_buildHealthAndArmingCheckReportJson(Vehicle *vehicle) const
@@ -2461,7 +2483,31 @@ QJsonObject AIDiagnosticController::_buildHealthAndArmingCheckReportJson(Vehicle
 
 QJsonObject AIDiagnosticController::_buildLinkStatusJson(Vehicle *vehicle) const
 {
-    return AIDiagnosticContextBuilder::buildLinkStatus(vehicle);
+    QJsonObject data = AIDiagnosticContextBuilder::buildLinkStatus(vehicle);
+    if (!vehicle || _observedVehicle != vehicle) return data;
+    auto freshness = [](const QElapsedTimer &age, const QDateTime &receivedAt) {
+        const qint64 msecs = age.isValid() ? age.elapsed() : -1;
+        return QJsonObject{
+            {QStringLiteral("state"), msecs < 0 ? QStringLiteral("unknown") : msecs > 5000 ? QStringLiteral("stale") : QStringLiteral("fresh")},
+            {QStringLiteral("receivedAtUtc"), msecs < 0 ? QJsonValue(QJsonValue::Null) : QJsonValue(receivedAt.toString(Qt::ISODateWithMs))},
+            {QStringLiteral("ageMs"), msecs < 0 ? QJsonValue(QJsonValue::Null) : QJsonValue(msecs)},
+            {QStringLiteral("staleAfterMs"), 5000}
+        };
+    };
+    data.insert(QStringLiteral("freshness"), freshness(_lastVehicleMessageAge, _lastVehicleMessageReceivedAt));
+    data.insert(QStringLiteral("radioStatusFreshness"), freshness(_lastRadioStatusAge, _lastRadioStatusReceivedAt));
+    data.insert(QStringLiteral("radioStatusAvailable"), _lastRadioStatusAge.isValid());
+    if (_lastRadioStatusAge.isValid()) {
+        data.insert(QStringLiteral("telemetryRRSSI"), vehicle->telemetryRRSSI());
+        data.insert(QStringLiteral("telemetryLRSSI"), vehicle->telemetryLRSSI());
+        data.insert(QStringLiteral("telemetryRXErrors"), static_cast<qint64>(vehicle->telemetryRXErrors()));
+        data.insert(QStringLiteral("telemetryFixed"), static_cast<qint64>(vehicle->telemetryFixed()));
+        data.insert(QStringLiteral("telemetryTXBuffer"), static_cast<qint64>(vehicle->telemetryTXBuffer()));
+        data.insert(QStringLiteral("telemetryLNoise"), vehicle->telemetryLNoise());
+        data.insert(QStringLiteral("telemetryRNoise"), vehicle->telemetryRNoise());
+        data.insert(QStringLiteral("radioUnits"), QStringLiteral("QGC reported units; RSSI is not universally dBm"));
+    }
+    return data;
 }
 
 QJsonObject AIDiagnosticController::_factGroupToJson(const FactGroup *factGroup) const

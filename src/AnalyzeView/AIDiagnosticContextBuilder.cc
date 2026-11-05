@@ -203,22 +203,33 @@ QJsonObject AIDiagnosticContextBuilder::buildLinkStatus(Vehicle *vehicle)
         return object;
     }
 
-    object.insert(QStringLiteral("available"), true);
+    VehicleLinkManager *links = vehicle->vehicleLinkManager();
+    const SharedLinkInterfacePtr primaryLink = links->primaryLink().lock();
+    object.insert(QStringLiteral("available"), primaryLink && primaryLink->isConnected() && vehicle->messagesReceived() > 0);
+    object.insert(QStringLiteral("primaryLinkAvailable"), primaryLink != nullptr);
+    object.insert(QStringLiteral("primaryLinkConnected"), primaryLink && primaryLink->isConnected());
+    object.insert(QStringLiteral("primaryLinkName"), links->primaryLinkName());
+    object.insert(QStringLiteral("linkNames"), QJsonArray::fromStringList(links->linkNames()));
+    object.insert(QStringLiteral("linkStatuses"), QJsonArray::fromStringList(links->linkStatuses()));
+    object.insert(QStringLiteral("communicationLostEnabled"), links->communicationLostEnabled());
     object.insert(QStringLiteral("communicationLost"), vehicle->vehicleLinkManager()->communicationLost());
     object.insert(QStringLiteral("mavlinkSentCount"), QJsonValue::fromVariant(QVariant::fromValue(vehicle->mavlinkSentCount())));
     object.insert(QStringLiteral("mavlinkReceivedCount"), QJsonValue::fromVariant(QVariant::fromValue(vehicle->mavlinkReceivedCount())));
     object.insert(QStringLiteral("mavlinkLossCount"), QJsonValue::fromVariant(QVariant::fromValue(vehicle->mavlinkLossCount())));
-    object.insert(QStringLiteral("mavlinkLossPercent"), vehicle->mavlinkLossPercent());
+    object.insert(QStringLiteral("statisticsAvailable"), vehicle->mavlinkReceivedCount() > 0);
+    object.insert(QStringLiteral("mavlinkLossPercent"), vehicle->mavlinkReceivedCount() > 0 ? QJsonValue(vehicle->mavlinkLossPercent()) : QJsonValue(QJsonValue::Null));
+    object.insert(QStringLiteral("lossPercentKind"), QStringLiteral("smoothed_cumulative_channel_loss"));
+    object.insert(QStringLiteral("measurementWindowMs"), QJsonValue(QJsonValue::Null));
+    object.insert(QStringLiteral("counterSemantics"), QStringLiteral("MAVLinkProtocol counters aggregate a channel since its reset; mavlinkSentCount is expected incoming messages (received + lost), not QGC transmissions. These are not a recent observation window."));
     object.insert(QStringLiteral("messagesReceived"), QJsonValue::fromVariant(QVariant::fromValue(vehicle->messagesReceived())));
     object.insert(QStringLiteral("messagesSent"), QJsonValue::fromVariant(QVariant::fromValue(vehicle->messagesSent())));
     object.insert(QStringLiteral("messagesLost"), QJsonValue::fromVariant(QVariant::fromValue(vehicle->messagesLost())));
-    object.insert(QStringLiteral("telemetryRRSSI"), vehicle->telemetryRRSSI());
-    object.insert(QStringLiteral("telemetryLRSSI"), vehicle->telemetryLRSSI());
-    object.insert(QStringLiteral("telemetryRXErrors"), QJsonValue::fromVariant(QVariant::fromValue(vehicle->telemetryRXErrors())));
-    object.insert(QStringLiteral("telemetryFixed"), QJsonValue::fromVariant(QVariant::fromValue(vehicle->telemetryFixed())));
-    object.insert(QStringLiteral("telemetryTXBuffer"), QJsonValue::fromVariant(QVariant::fromValue(vehicle->telemetryTXBuffer())));
-    object.insert(QStringLiteral("telemetryLNoise"), vehicle->telemetryLNoise());
-    object.insert(QStringLiteral("telemetryRNoise"), vehicle->telemetryRNoise());
+    object.insert(QStringLiteral("freshness"), QJsonObject{{QStringLiteral("state"), QStringLiteral("unknown")}});
+    object.insert(QStringLiteral("radioStatusAvailable"), false);
+    for (const QString &key : {QStringLiteral("telemetryRRSSI"), QStringLiteral("telemetryLRSSI"), QStringLiteral("telemetryRXErrors"),
+                              QStringLiteral("telemetryFixed"), QStringLiteral("telemetryTXBuffer"), QStringLiteral("telemetryLNoise"), QStringLiteral("telemetryRNoise")}) {
+        object.insert(key, QJsonValue(QJsonValue::Null));
+    }
     object.insert(QStringLiteral("mavlinkSigning"), vehicle->mavlinkSigning());
     return object;
 }
