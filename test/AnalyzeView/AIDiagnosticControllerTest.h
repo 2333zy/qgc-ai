@@ -43,6 +43,8 @@ private slots:
     void _requestMessageValidationAndEvidence_test();
     void _requestMessageOldGenerationIsolation_test();
     void _toolBatchApprovalPreservesRemainingCalls_test();
+    void _messageIntervalBoundsAndAck_test();
+    void _messageIntervalRestoreSurvivesController_test();
     void _px4ProviderBoundaryAndPolicy_test();
     void _vehicleSwitchAndStaleEventIsolation_test();
     void _externalVisionInputPresentButNotConfigured_test();

@@ -809,19 +809,26 @@ QJsonArray AIDiagnosticController::_buildToolDefinitions() const
         { QStringLiteral("properties"), QJsonObject{
             { QStringLiteral("message_id"), QJsonObject{
                 { QStringLiteral("type"), QStringLiteral("integer") },
-                { QStringLiteral("description"), QStringLiteral("Whitelisted MAVLink telemetry message id whose stream rate should be temporarily requested.") }
+                { QStringLiteral("description"), QStringLiteral("Whitelisted MAVLink telemetry message id whose stream rate should be temporarily requested.") },
+                { QStringLiteral("enum"), safeMessageIds }
             } },
             { QStringLiteral("rate_hz"), QJsonObject{
                 { QStringLiteral("type"), QStringLiteral("number") },
-                { QStringLiteral("description"), QStringLiteral("Temporary rate in Hz. Must be greater than 0 and no more than 5 Hz.") }
+                { QStringLiteral("description"), QStringLiteral("Temporary rate in Hz, from 0.1 to 5. Lower rates do not provide useful samples within the bounded TTL.") },
+                { QStringLiteral("minimum"), 0.1 },
+                { QStringLiteral("maximum"), kMaxMavlinkMessageIntervalHz }
             } },
             { QStringLiteral("ttl_seconds"), QJsonObject{
                 { QStringLiteral("type"), QStringLiteral("integer") },
-                { QStringLiteral("description"), QStringLiteral("How long to keep the requested stream rate before restoring default, from 1 to 30 seconds. Defaults to 10.") }
+                { QStringLiteral("description"), QStringLiteral("TTL from dispatch until requesting the firmware default interval, 1..30 seconds; default 10. Restore is attempted even if this conversation is canceled, but is not verified.") },
+                { QStringLiteral("minimum"), 1 },
+                { QStringLiteral("maximum"), kMaxMavlinkMessageIntervalTtlSeconds }
             } },
             { QStringLiteral("component_id"), QJsonObject{
                 { QStringLiteral("type"), QStringLiteral("integer") },
-                { QStringLiteral("description"), QStringLiteral("Optional target component id. Defaults to the vehicle default component.") }
+                { QStringLiteral("description"), QStringLiteral("Optional target component id, 1..255. Defaults to the vehicle default component.") },
+                { QStringLiteral("minimum"), 1 },
+                { QStringLiteral("maximum"), 255 }
             } }
         } },
         { QStringLiteral("required"), QJsonArray{ QStringLiteral("message_id"), QStringLiteral("rate_hz") } },
@@ -920,7 +927,7 @@ QJsonArray AIDiagnosticController::_buildToolDefinitions() const
             { QStringLiteral("type"), QStringLiteral("function") },
             { QStringLiteral("function"), QJsonObject{
                 { QStringLiteral("name"), QStringLiteral("set_message_interval") },
-                { QStringLiteral("description"), QStringLiteral("Temporarily request a whitelisted MAVLink telemetry message stream rate with MAV_CMD_SET_MESSAGE_INTERVAL, then restore default after the TTL. Requires user confirmation before sending.") },
+                { QStringLiteral("description"), QStringLiteral("After user confirmation, request a whitelisted stream at 0.1..5 Hz for 1..30 seconds. Schedules a firmware-default reset independently of the assistant UI, even on cancellation. An ACK confirms only command acceptance, not stream delivery; the later reset is attempted and unverified.") },
                 { QStringLiteral("parameters"), messageIntervalParameters }
             } }
         },
@@ -1351,22 +1358,21 @@ bool AIDiagnosticController::_buildAIToolCommand(const QJsonObject &toolCall, Pe
             return reject(tr("The requested MAVLink message id is not in the low-privilege telemetry whitelist."));
         }
         const double rateHz = arguments.value(QStringLiteral("rate_hz")).toDouble(-1.0);
-        if (!(rateHz > 0.0) || rateHz > kMaxMavlinkMessageIntervalHz) {
-            return reject(tr("The requested MAVLink stream rate must be greater than 0 and no more than %1 Hz.").arg(kMaxMavlinkMessageIntervalHz));
+        if (!std::isfinite(rateHz) || rateHz < 0.1 || rateHz > kMaxMavlinkMessageIntervalHz) {
+            return reject(QStringLiteral("The requested MAVLink stream rate must be between 0.1 and %1 Hz.").arg(kMaxMavlinkMessageIntervalHz));
         }
-        int ttlSeconds = arguments.value(QStringLiteral("ttl_seconds")).toInt(10);
-        ttlSeconds = qBound(1, ttlSeconds, kMaxMavlinkMessageIntervalTtlSeconds);
+        const int ttlSeconds = arguments.value(QStringLiteral("ttl_seconds")).toInt(10);
         const int componentId = arguments.contains(QStringLiteral("component_id"))
             ? arguments.value(QStringLiteral("component_id")).toInt(vehicle->defaultComponentId())
             : vehicle->defaultComponentId();
-        if (componentId <= 0 || componentId == MAV_COMP_ID_ALL) {
+        if (componentId <= 0 || componentId > 255) {
             return reject(tr("The requested MAVLink component id is invalid for this tool."));
         }
 
         builtCommand.executionKind = ToolExecutionSetMessageInterval;
         builtCommand.componentId = componentId;
         builtCommand.messageId = messageId;
-        builtCommand.intervalUsec = qMax(1, static_cast<int>(1000000.0 / rateHz));
+        builtCommand.intervalUsec = qRound(1000000.0 / rateHz);
         builtCommand.ttlSeconds = ttlSeconds;
         builtCommand.command = QStringLiteral("MAV_CMD_SET_MESSAGE_INTERVAL component=%1 message_id=%2 interval_us=%3 ttl_s=%4")
                                    .arg(componentId)
@@ -1829,7 +1835,10 @@ void AIDiagnosticController::_executePendingMavlinkToolCommand(const PendingCons
 {
     Vehicle *vehicle = _requestVehicle.data();
     QString errorText;
-    if (!_validateVehicleForAITool(vehicle, toolCommand.toolName, &errorText)) {
+    const bool validVehicle = _validateVehicleForAITool(vehicle, toolCommand.toolName, &errorText);
+    const SharedLinkInterfacePtr link = validVehicle ? vehicle->vehicleLinkManager()->primaryLink().lock() : nullptr;
+    if (!validVehicle || !link || !link->isConnected()) {
+        if (errorText.isEmpty()) errorText = QStringLiteral("The vehicle has no connected primary link; no MAVLink action was sent.");
         _appendToolResult(toolCommand, _toolResultObject(
             toolCommand.toolCallId,
             toolCommand.toolName,
@@ -1859,6 +1868,10 @@ void AIDiagnosticController::_executePendingMavlinkToolCommand(const PendingCons
     }
 
     if (toolCommand.executionKind == ToolExecutionSetMessageInterval) {
+        // The vehicle owns cleanup, so destroying/canceling the assistant cannot
+        // cancel it. Schedule before sending: a missing ACK may still mean the
+        // command took effect. SET_MESSAGE_INTERVAL is not retried by Vehicle.
+        callbackData->restoreScheduled = _scheduleMessageIntervalRestore(vehicle, toolCommand);
         Vehicle::MavCmdAckHandlerInfo_t handlerInfo{};
         handlerInfo.resultHandler = &AIDiagnosticController::_mavCommandResultHandler;
         handlerInfo.resultHandlerData = callbackData;
@@ -2077,6 +2090,59 @@ void AIDiagnosticController::_requestMessageResultHandler(void *resultHandlerDat
     controller->_finishActiveMavlinkToolCommand(toolCommand, controller->_requestMessageToolResult(toolCommand, commandResult, failureCode, message));
 }
 
+bool AIDiagnosticController::_scheduleMessageIntervalRestore(Vehicle *vehicle, const PendingConsoleToolCommand &toolCommand)
+{
+    if (!vehicle || toolCommand.executionKind != ToolExecutionSetMessageInterval || toolCommand.ttlSeconds < 1) return false;
+    const QPointer<Vehicle> target = vehicle;
+    const int componentId = toolCommand.componentId;
+    const int messageId = toolCommand.messageId;
+    const QString timerName = QStringLiteral("aiDiagnosticIntervalRestore_%1_%2").arg(componentId).arg(messageId);
+    QTimer *timer = vehicle->findChild<QTimer*>(timerName, Qt::FindDirectChildrenOnly);
+    if (!timer) {
+        timer = new QTimer(vehicle);
+        timer->setObjectName(timerName);
+        timer->setSingleShot(true);
+        (void) connect(timer, &QTimer::timeout, vehicle, [target, timer, componentId, messageId] {
+            if (target) target->sendMavCommand(componentId, MAV_CMD_SET_MESSAGE_INTERVAL, false, static_cast<float>(messageId), 0.0f);
+            timer->deleteLater();
+        });
+    }
+    // A newer AI request for this stream supersedes the earlier cleanup deadline.
+    timer->start(toolCommand.ttlSeconds * 1000);
+    return true;
+}
+
+QJsonObject AIDiagnosticController::_messageIntervalToolResult(const PendingConsoleToolCommand &toolCommand, int compId, const mavlink_command_ack_t &ack, Vehicle::MavCmdResultFailureCode_t failureCode, bool restoreScheduled) const
+{
+    const bool hasAck = failureCode == Vehicle::MavCmdResultCommandResultOnly;
+    const bool matches = hasAck && compId == toolCommand.componentId && ack.command == MAV_CMD_SET_MESSAGE_INTERVAL;
+    const bool accepted = matches && ack.result == MAV_RESULT_ACCEPTED && failureCode == Vehicle::MavCmdResultCommandResultOnly;
+    QString status = accepted ? QStringLiteral("ok") : QStringLiteral("error");
+    if (!accepted) {
+        if (failureCode == Vehicle::MavCmdResultFailureNoResponseToCommand) status = QStringLiteral("timeout");
+        else if (matches && ack.result == MAV_RESULT_UNSUPPORTED) status = QStringLiteral("unsupported");
+        else if (failureCode == Vehicle::MavCmdResultFailureDuplicateCommand || (matches && ack.result == MAV_RESULT_DENIED)) status = QStringLiteral("rejected");
+    }
+    QJsonObject result = _toolResultObject(toolCommand.toolCallId, toolCommand.toolName, toolCommand.arguments, status,
+        accepted ? QStringLiteral("The flight controller accepted the interval request; telemetry stream delivery has not been verified.")
+                 : QStringLiteral("No matching successful interval acknowledgement. The scheduled default reset is independent of this result."), toolCommand.command);
+    result.insert(QStringLiteral("data"), QJsonObject{
+        {QStringLiteral("ackCommand"), hasAck ? QJsonValue(static_cast<int>(ack.command)) : QJsonValue(QJsonValue::Null)},
+        {QStringLiteral("ackResult"), mavResultText(static_cast<MAV_RESULT>(ack.result))},
+        {QStringLiteral("failureCode"), mavCommandFailureText(failureCode)},
+        {QStringLiteral("componentId"), compId},
+        {QStringLiteral("ackMatchesRequest"), matches},
+        {QStringLiteral("commandAccepted"), accepted},
+        {QStringLiteral("streamVerified"), false},
+        {QStringLiteral("restoreScheduled"), restoreScheduled},
+        {QStringLiteral("restoreConfirmed"), false},
+        {QStringLiteral("restoreIntervalUsec"), 0},
+        {QStringLiteral("restorePolicy"), QStringLiteral("request_firmware_default_interval")},
+        {QStringLiteral("ttlSeconds"), toolCommand.ttlSeconds}
+    });
+    return result;
+}
+
 void AIDiagnosticController::_mavCommandResultHandler(void *resultHandlerData, int compId, const mavlink_command_ack_t &ack, Vehicle::MavCmdResultFailureCode_t failureCode)
 {
     AIToolCallbackData *data = static_cast<AIToolCallbackData*>(resultHandlerData);
@@ -2086,10 +2152,12 @@ void AIDiagnosticController::_mavCommandResultHandler(void *resultHandlerData, i
 
     QPointer<AIDiagnosticController> controller = data->controller;
     QPointer<Vehicle> vehicle = data->vehicle;
+    const quint64 generation = data->requestGeneration;
+    const bool restoreScheduled = data->restoreScheduled;
     const PendingConsoleToolCommand toolCommand = data->toolCommand;
     delete data;
 
-    if (!controller) {
+    if (!controller || controller->_requestGeneration != generation || controller->_requestVehicle != vehicle) {
         return;
     }
     if (controller->_activeMavlinkToolCommand.toolCallId != toolCommand.toolCallId ||
@@ -2097,48 +2165,7 @@ void AIDiagnosticController::_mavCommandResultHandler(void *resultHandlerData, i
         return;
     }
 
-    const bool accepted = ack.result == MAV_RESULT_ACCEPTED && failureCode == Vehicle::MavCmdResultCommandResultOnly;
-    QJsonObject result = controller->_toolResultObject(
-        toolCommand.toolCallId,
-        toolCommand.toolName,
-        toolCommand.arguments,
-        accepted ? QStringLiteral("ok") : QStringLiteral("error"),
-        accepted
-            ? controller->tr("Low-privilege MAVLink command was accepted by the vehicle.")
-            : controller->tr("Low-privilege MAVLink command was not accepted by the vehicle."),
-        toolCommand.command);
-
-    QJsonObject dataObject;
-    dataObject.insert(QStringLiteral("ackCommand"), static_cast<int>(ack.command));
-    dataObject.insert(QStringLiteral("ackResult"), mavResultText(static_cast<MAV_RESULT>(ack.result)));
-    dataObject.insert(QStringLiteral("failureCode"), mavCommandFailureText(failureCode));
-    dataObject.insert(QStringLiteral("componentId"), compId);
-    dataObject.insert(QStringLiteral("progress"), static_cast<int>(ack.progress));
-
-    if (accepted && toolCommand.executionKind == ToolExecutionSetMessageInterval && toolCommand.ttlSeconds > 0) {
-        dataObject.insert(QStringLiteral("restoreScheduled"), true);
-        dataObject.insert(QStringLiteral("restoreIntervalUsec"), 0);
-        dataObject.insert(QStringLiteral("ttlSeconds"), toolCommand.ttlSeconds);
-
-        const int componentId = toolCommand.componentId;
-        const int messageId = toolCommand.messageId;
-        const int ttlMsec = toolCommand.ttlSeconds * 1000;
-        QTimer::singleShot(ttlMsec, controller, [vehicle, componentId, messageId] {
-            if (vehicle) {
-                vehicle->sendMavCommand(
-                    componentId,
-                    MAV_CMD_SET_MESSAGE_INTERVAL,
-                    false,
-                    static_cast<float>(messageId),
-                    0.0f);
-            }
-        });
-    } else {
-        dataObject.insert(QStringLiteral("restoreScheduled"), false);
-    }
-
-    result.insert(QStringLiteral("data"), dataObject);
-    controller->_finishActiveMavlinkToolCommand(toolCommand, result);
+    controller->_finishActiveMavlinkToolCommand(toolCommand, controller->_messageIntervalToolResult(toolCommand, compId, ack, failureCode, restoreScheduled));
 }
 
 void AIDiagnosticController::_finishToolExecution()

@@ -589,6 +589,85 @@ void AIDiagnosticControllerTest::_toolBatchApprovalPreservesRemainingCalls_test(
     QVERIFY(!controller._reply); // Nothing is sent to the model before the batch is complete.
 }
 
+void AIDiagnosticControllerTest::_messageIntervalBoundsAndAck_test()
+{
+    AIDiagnosticController controller;
+    Vehicle vehicle(MAV_AUTOPILOT_PX4, MAV_TYPE_QUADROTOR);
+    controller._bindRequestVehicle(&vehicle);
+    AIDiagnosticController::PendingConsoleToolCommand command;
+    QJsonObject result;
+    const QJsonObject arguments{{QStringLiteral("message_id"), 24}, {QStringLiteral("rate_hz"), 1.5}, {QStringLiteral("ttl_seconds"), 10}};
+    QVERIFY(controller._buildAIToolCommand(toolCall(QStringLiteral("set_message_interval"), arguments), &command, &result));
+    QCOMPARE(command.intervalUsec, 666667);
+    QVERIFY(controller._toolRequiresUserApproval(command));
+    const auto validCommand = command;
+    for (const QJsonObject &bad : {
+        QJsonObject{{QStringLiteral("message_id"), 24}, {QStringLiteral("rate_hz"), 1e-300}},
+        QJsonObject{{QStringLiteral("message_id"), 24}, {QStringLiteral("rate_hz"), 6}},
+        QJsonObject{{QStringLiteral("message_id"), 24}, {QStringLiteral("rate_hz"), 1}, {QStringLiteral("ttl_seconds"), 0}},
+        QJsonObject{{QStringLiteral("message_id"), 24}, {QStringLiteral("rate_hz"), 1}, {QStringLiteral("ttl_seconds"), 31}},
+        QJsonObject{{QStringLiteral("message_id"), 24}, {QStringLiteral("rate_hz"), 1}, {QStringLiteral("component_id"), 256}},
+        QJsonObject{{QStringLiteral("message_id"), MAVLINK_MSG_ID_COMMAND_LONG}, {QStringLiteral("rate_hz"), 1}}}) {
+        QVERIFY(!controller._buildAIToolCommand(toolCall(QStringLiteral("set_message_interval"), bad), &command, &result));
+        QCOMPARE(result.value(QStringLiteral("status")).toString(), QStringLiteral("invalid_arguments"));
+    }
+    mavlink_command_ack_t ack{};
+    ack.command = MAV_CMD_SET_MESSAGE_INTERVAL;
+    ack.result = MAV_RESULT_ACCEPTED;
+    result = controller._messageIntervalToolResult(validCommand, validCommand.componentId, ack, Vehicle::MavCmdResultCommandResultOnly, true);
+    QCOMPARE(result.value(QStringLiteral("status")).toString(), QStringLiteral("ok"));
+    const QJsonObject data = result.value(QStringLiteral("data")).toObject();
+    QVERIFY(data.value(QStringLiteral("commandAccepted")).toBool());
+    QVERIFY(!data.value(QStringLiteral("streamVerified")).toBool());
+    QVERIFY(data.value(QStringLiteral("restoreScheduled")).toBool());
+    QVERIFY(!data.value(QStringLiteral("restoreConfirmed")).toBool());
+    ack.command = MAV_CMD_REQUEST_MESSAGE;
+    result = controller._messageIntervalToolResult(validCommand, validCommand.componentId, ack, Vehicle::MavCmdResultCommandResultOnly, true);
+    QCOMPARE(result.value(QStringLiteral("status")).toString(), QStringLiteral("error"));
+    result = controller._messageIntervalToolResult(validCommand, validCommand.componentId, ack, Vehicle::MavCmdResultFailureNoResponseToCommand, true);
+    QCOMPARE(result.value(QStringLiteral("status")).toString(), QStringLiteral("timeout"));
+}
+
+void AIDiagnosticControllerTest::_messageIntervalRestoreSurvivesController_test()
+{
+    _connectMockLink();
+    QVERIFY(_vehicle);
+    QSignalSpy writes(_mockLink, &MockLink::writeBytesQueuedSignal);
+    {
+        AIDiagnosticController controller;
+        AIDiagnosticController::PendingConsoleToolCommand command;
+        command.executionKind = AIDiagnosticController::ToolExecutionSetMessageInterval;
+        command.componentId = _vehicle->defaultComponentId();
+        command.messageId = MAVLINK_MSG_ID_GPS_RAW_INT;
+        command.ttlSeconds = 1;
+        QVERIFY(controller._scheduleMessageIntervalRestore(_vehicle, command));
+        // Restarting the same stream must replace, not duplicate, the cleanup timer.
+        command.ttlSeconds = 2;
+        QVERIFY(controller._scheduleMessageIntervalRestore(_vehicle, command));
+        QCOMPARE(_vehicle->findChildren<QTimer*>(QStringLiteral("aiDiagnosticIntervalRestore_%1_%2").arg(command.componentId).arg(command.messageId), Qt::FindDirectChildrenOnly).size(), 1);
+    }
+    bool restoreSent = false;
+    mavlink_message_t parseBuffer{};
+    mavlink_status_t parseStatus{};
+    auto findRestore = [&] {
+        while (!writes.isEmpty()) {
+            const QByteArray bytes = writes.takeFirst().at(0).toByteArray();
+            for (char byte : bytes) {
+                mavlink_message_t message{};
+                mavlink_status_t status{};
+                if (mavlink_frame_char_buffer(&parseBuffer, &parseStatus, static_cast<uint8_t>(byte), &message, &status) == MAVLINK_FRAMING_OK
+                    && message.msgid == MAVLINK_MSG_ID_COMMAND_LONG) {
+                    mavlink_command_long_t request{};
+                    mavlink_msg_command_long_decode(&message, &request);
+                    if (request.command == MAV_CMD_SET_MESSAGE_INTERVAL && request.param1 == MAVLINK_MSG_ID_GPS_RAW_INT && request.param2 == 0) restoreSent = true;
+                }
+            }
+        }
+        return restoreSent;
+    };
+    QTRY_VERIFY_WITH_TIMEOUT(findRestore(), 4000);
+}
+
 void AIDiagnosticControllerTest::_assistantPagesLoad_test()
 {
     QQmlEngine engine;

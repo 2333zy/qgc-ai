@@ -118,6 +118,7 @@ private:
         QPointer<Vehicle> vehicle;
         PendingConsoleToolCommand toolCommand;
         quint64 requestGeneration = 0;
+        bool restoreScheduled = false;
     };
 
     static QString _responseLanguagePolicy();
@@ -170,6 +171,8 @@ private:
     void _finishActiveConsoleToolCommand();
     void _finishActiveMavlinkToolCommand(const PendingConsoleToolCommand &toolCommand, const QJsonObject &result);
     QJsonObject _requestMessageToolResult(const PendingConsoleToolCommand &toolCommand, MAV_RESULT commandResult, Vehicle::RequestMessageResultHandlerFailureCode_t failureCode, const mavlink_message_t &message) const;
+    QJsonObject _messageIntervalToolResult(const PendingConsoleToolCommand &toolCommand, int compId, const mavlink_command_ack_t &ack, Vehicle::MavCmdResultFailureCode_t failureCode, bool restoreScheduled) const;
+    static bool _scheduleMessageIntervalRestore(Vehicle *vehicle, const PendingConsoleToolCommand &toolCommand);
     void _finishToolExecution();
     void _clearConsoleToolExecution(bool sendClose);
     void _sendSerialData(const QByteArray &data, bool close = false);
