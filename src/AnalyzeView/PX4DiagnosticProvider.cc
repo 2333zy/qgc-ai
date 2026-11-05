@@ -152,24 +152,16 @@ bool PX4DiagnosticProvider::isWhitelistedConsoleCommand(const QString &command) 
 
 bool PX4DiagnosticProvider::isSafeMavlinkMessageId(int messageId) const
 {
-    switch (messageId) {
-    case MAVLINK_MSG_ID_HEARTBEAT:
-    case MAVLINK_MSG_ID_SYS_STATUS:
-    case MAVLINK_MSG_ID_SYSTEM_TIME:
-    case MAVLINK_MSG_ID_GPS_RAW_INT:
-    case MAVLINK_MSG_ID_ATTITUDE:
-    case MAVLINK_MSG_ID_LOCAL_POSITION_NED:
-    case MAVLINK_MSG_ID_GLOBAL_POSITION_INT:
-    case MAVLINK_MSG_ID_HOME_POSITION:
-    case MAVLINK_MSG_ID_VFR_HUD:
-    case MAVLINK_MSG_ID_EXTENDED_SYS_STATE:
-    case MAVLINK_MSG_ID_BATTERY_STATUS:
-    case MAVLINK_MSG_ID_AUTOPILOT_VERSION:
-    case MAVLINK_MSG_ID_ESTIMATOR_STATUS:
-        return true;
-    default:
-        return false;
-    }
+    return safeMavlinkMessageIds().contains(messageId);
+}
+
+QList<int> PX4DiagnosticProvider::safeMavlinkMessageIds() const
+{
+    return {MAVLINK_MSG_ID_HEARTBEAT, MAVLINK_MSG_ID_SYS_STATUS, MAVLINK_MSG_ID_SYSTEM_TIME,
+        MAVLINK_MSG_ID_GPS_RAW_INT, MAVLINK_MSG_ID_ATTITUDE, MAVLINK_MSG_ID_LOCAL_POSITION_NED,
+        MAVLINK_MSG_ID_GLOBAL_POSITION_INT, MAVLINK_MSG_ID_HOME_POSITION, MAVLINK_MSG_ID_VFR_HUD,
+        MAVLINK_MSG_ID_EXTENDED_SYS_STATE, MAVLINK_MSG_ID_BATTERY_STATUS, MAVLINK_MSG_ID_AUTOPILOT_VERSION,
+        MAVLINK_MSG_ID_ESTIMATOR_STATUS};
 }
 
 bool PX4DiagnosticProvider::validateLowPrivilegeMavlinkTool(Vehicle *vehicle, const QString &toolName, QString *errorText) const

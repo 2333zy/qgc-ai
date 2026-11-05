@@ -429,7 +429,7 @@ void AIDiagnosticController::rejectPendingAction()
         QStringLiteral("rejected"),
         tr("The user rejected the low-privilege MAVLink action before it was sent."),
         toolCommand.command));
-    _finishToolExecution();
+    _executeNextConsoleToolCommand();
 }
 
 bool AIDiagnosticController::_postChatRequest(const QJsonArray &messages, bool includeTools, const QString &toolChoice)
@@ -783,16 +783,21 @@ QJsonArray AIDiagnosticController::_buildToolDefinitions() const
         { QStringLiteral("additionalProperties"), false }
     };
 
+    QJsonArray safeMessageIds;
+    for (int id : _px4Provider.safeMavlinkMessageIds()) safeMessageIds.append(id);
     const QJsonObject requestMessageParameters{
         { QStringLiteral("type"), QStringLiteral("object") },
         { QStringLiteral("properties"), QJsonObject{
             { QStringLiteral("message_id"), QJsonObject{
                 { QStringLiteral("type"), QStringLiteral("integer") },
-                { QStringLiteral("description"), QStringLiteral("Whitelisted MAVLink message id to request once, such as AUTOPILOT_VERSION=148, SYS_STATUS=1, GPS_RAW_INT=24, BATTERY_STATUS=147.") }
+                { QStringLiteral("description"), QStringLiteral("Whitelisted MAVLink message id to request once, such as AUTOPILOT_VERSION=148, SYS_STATUS=1, GPS_RAW_INT=24, BATTERY_STATUS=147.") },
+                { QStringLiteral("enum"), safeMessageIds }
             } },
             { QStringLiteral("component_id"), QJsonObject{
                 { QStringLiteral("type"), QStringLiteral("integer") },
-                { QStringLiteral("description"), QStringLiteral("Optional target component id. Defaults to the vehicle default component.") }
+                { QStringLiteral("description"), QStringLiteral("Optional target component id, 1..255. Defaults to the vehicle default component.") },
+                { QStringLiteral("minimum"), 1 },
+                { QStringLiteral("maximum"), 255 }
             } }
         } },
         { QStringLiteral("required"), QJsonArray{ QStringLiteral("message_id") } },
@@ -907,7 +912,7 @@ QJsonArray AIDiagnosticController::_buildToolDefinitions() const
             { QStringLiteral("type"), QStringLiteral("function") },
             { QStringLiteral("function"), QJsonObject{
                 { QStringLiteral("name"), QStringLiteral("request_mavlink_message") },
-                { QStringLiteral("description"), QStringLiteral("Ask QGroundControl to request one whitelisted MAVLink data/status message with MAV_CMD_REQUEST_MESSAGE. Requires user confirmation before sending.") },
+                { QStringLiteral("description"), QStringLiteral("Request one whitelisted MAVLink data message after explicit user confirmation. Validates message/system/component identity and returns received data separately from acknowledgement. Unsupported, denied and timed-out requests are distinct. Fresh reception does not prove a fresh sensor sample or aircraft health.") },
                 { QStringLiteral("parameters"), requestMessageParameters }
             } }
         },
@@ -1152,8 +1157,10 @@ void AIDiagnosticController::_startToolExecution(const QJsonArray &toolCalls)
                         toolCommand.command);
                 } else {
                     _remainingLowPrivilegeMavlinkCommands--;
-                    _setPendingApproval(toolCommand);
-                    return;
+                    // Collect the whole batch before waiting for approval. Every
+                    // tool_call must receive a result, including later local reads.
+                    _pendingConsoleToolCommands.append(toolCommand);
+                    continue;
                 }
             } else {
                 immediateResult = _toolResultObject(
@@ -1324,7 +1331,7 @@ bool AIDiagnosticController::_buildAIToolCommand(const QJsonObject &toolCall, Pe
         const int componentId = arguments.contains(QStringLiteral("component_id"))
             ? arguments.value(QStringLiteral("component_id")).toInt(vehicle->defaultComponentId())
             : vehicle->defaultComponentId();
-        if (componentId <= 0 || componentId == MAV_COMP_ID_ALL) {
+        if (componentId <= 0 || componentId > 255) {
             return reject(tr("The requested MAVLink component id is invalid for this tool."));
         }
 
@@ -1769,6 +1776,12 @@ void AIDiagnosticController::_executeNextConsoleToolCommand()
     }
 
     _activeConsoleToolCommand = _pendingConsoleToolCommands.takeFirst();
+    if (_toolRequiresUserApproval(_activeConsoleToolCommand)) {
+        const PendingConsoleToolCommand command = _activeConsoleToolCommand;
+        _activeConsoleToolCommand = PendingConsoleToolCommand();
+        _setPendingApproval(command);
+        return;
+    }
     _activeConsoleOutput.clear();
     _activeConsoleOutputTruncated = false;
 
@@ -1824,7 +1837,7 @@ void AIDiagnosticController::_executePendingMavlinkToolCommand(const PendingCons
             QStringLiteral("rejected"),
             errorText,
             toolCommand.command));
-        _finishToolExecution();
+        _executeNextConsoleToolCommand();
         return;
     }
 
@@ -1834,6 +1847,7 @@ void AIDiagnosticController::_executePendingMavlinkToolCommand(const PendingCons
     callbackData->controller = this;
     callbackData->vehicle = vehicle;
     callbackData->toolCommand = toolCommand;
+    callbackData->requestGeneration = _requestGeneration;
 
     if (toolCommand.executionKind == ToolExecutionRequestMessage) {
         vehicle->requestMessage(
@@ -1865,7 +1879,7 @@ void AIDiagnosticController::_executePendingMavlinkToolCommand(const PendingCons
         QStringLiteral("rejected"),
         tr("The requested AI MAVLink action is not executable."),
         toolCommand.command));
-    _finishToolExecution();
+    _executeNextConsoleToolCommand();
 }
 
 void AIDiagnosticController::_consoleCommandTimedOut()
@@ -2007,7 +2021,36 @@ void AIDiagnosticController::_finishActiveMavlinkToolCommand(const PendingConsol
 {
     _appendToolResult(toolCommand, result);
     _activeMavlinkToolCommand = PendingConsoleToolCommand();
-    _finishToolExecution();
+    _executeNextConsoleToolCommand();
+}
+
+QJsonObject AIDiagnosticController::_requestMessageToolResult(const PendingConsoleToolCommand &toolCommand, MAV_RESULT commandResult, Vehicle::RequestMessageResultHandlerFailureCode_t failureCode, const mavlink_message_t &message) const
+{
+    const bool received = failureCode == Vehicle::RequestMessageNoFailure;
+    const bool matches = received && _requestVehicle && message.sysid == _requestVehicle->id()
+        && message.compid == toolCommand.componentId && message.msgid == static_cast<uint32_t>(toolCommand.messageId);
+    const bool success = commandResult == MAV_RESULT_ACCEPTED && matches;
+    QString status = success ? QStringLiteral("ok") : QStringLiteral("error");
+    if (!success) {
+        if (failureCode == Vehicle::RequestMessageFailureCommandNotAcked || failureCode == Vehicle::RequestMessageFailureMessageNotReceived) status = QStringLiteral("timeout");
+        else if (commandResult == MAV_RESULT_UNSUPPORTED) status = QStringLiteral("unsupported");
+        else if (commandResult == MAV_RESULT_DENIED || failureCode == Vehicle::RequestMessageFailureDuplicateCommand) status = QStringLiteral("rejected");
+    }
+    QJsonObject result = _toolResultObject(toolCommand.toolCallId, toolCommand.toolName, toolCommand.arguments, status,
+        success ? QStringLiteral("The requested MAVLink message was received from the expected vehicle and component. Inspect remote sample timestamps and validity separately.")
+                : QStringLiteral("No matching successful MAVLink response is available; acknowledgement alone is not sensor evidence."), toolCommand.command);
+    QJsonObject data{
+        {QStringLiteral("commandResult"), mavResultText(commandResult)},
+        {QStringLiteral("failureCode"), requestMessageFailureText(failureCode)},
+        {QStringLiteral("messageReceived"), received},
+        {QStringLiteral("messageMatchesRequest"), matches}
+    };
+    if (success) {
+        data.insert(QStringLiteral("receivedAtUtc"), QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs));
+        data.insert(QStringLiteral("message"), _mavlinkMessageToJson(message));
+    }
+    result.insert(QStringLiteral("data"), data);
+    return result;
 }
 
 void AIDiagnosticController::_requestMessageResultHandler(void *resultHandlerData, MAV_RESULT commandResult, Vehicle::RequestMessageResultHandlerFailureCode_t failureCode, const mavlink_message_t &message)
@@ -2018,10 +2061,12 @@ void AIDiagnosticController::_requestMessageResultHandler(void *resultHandlerDat
     }
 
     QPointer<AIDiagnosticController> controller = data->controller;
+    const QPointer<Vehicle> vehicle = data->vehicle;
+    const quint64 generation = data->requestGeneration;
     const PendingConsoleToolCommand toolCommand = data->toolCommand;
     delete data;
 
-    if (!controller) {
+    if (!controller || controller->_requestGeneration != generation || controller->_requestVehicle != vehicle) {
         return;
     }
     if (controller->_activeMavlinkToolCommand.toolCallId != toolCommand.toolCallId ||
@@ -2029,25 +2074,7 @@ void AIDiagnosticController::_requestMessageResultHandler(void *resultHandlerDat
         return;
     }
 
-    QJsonObject result = controller->_toolResultObject(
-        toolCommand.toolCallId,
-        toolCommand.toolName,
-        toolCommand.arguments,
-        failureCode == Vehicle::RequestMessageNoFailure ? QStringLiteral("ok") : QStringLiteral("error"),
-        failureCode == Vehicle::RequestMessageNoFailure
-            ? controller->tr("MAV_CMD_REQUEST_MESSAGE completed and the requested message was received.")
-            : controller->tr("MAV_CMD_REQUEST_MESSAGE did not return the requested message."),
-        toolCommand.command);
-
-    QJsonObject dataObject;
-    dataObject.insert(QStringLiteral("commandResult"), mavResultText(commandResult));
-    dataObject.insert(QStringLiteral("failureCode"), requestMessageFailureText(failureCode));
-    if (failureCode == Vehicle::RequestMessageNoFailure) {
-        dataObject.insert(QStringLiteral("message"), controller->_mavlinkMessageToJson(message));
-    }
-    result.insert(QStringLiteral("data"), dataObject);
-
-    controller->_finishActiveMavlinkToolCommand(toolCommand, result);
+    controller->_finishActiveMavlinkToolCommand(toolCommand, controller->_requestMessageToolResult(toolCommand, commandResult, failureCode, message));
 }
 
 void AIDiagnosticController::_mavCommandResultHandler(void *resultHandlerData, int compId, const mavlink_command_ack_t &ack, Vehicle::MavCmdResultFailureCode_t failureCode)
@@ -2673,7 +2700,13 @@ QJsonObject AIDiagnosticController::_mavlinkMessageToJson(const mavlink_message_
         decoded.insert(QStringLiteral("epv"), gps.epv);
         decoded.insert(QStringLiteral("vel"), gps.vel);
         decoded.insert(QStringLiteral("cog"), gps.cog);
-        decoded.insert(QStringLiteral("satellitesVisible"), gps.satellites_visible);
+        decoded.insert(QStringLiteral("satellitesVisibleRaw"), gps.satellites_visible);
+        decoded.insert(QStringLiteral("satellitesVisible"), gps.satellites_visible == UINT8_MAX ? QJsonValue(QJsonValue::Null) : QJsonValue(gps.satellites_visible));
+        decoded.insert(QStringLiteral("hdop"), gps.eph == UINT16_MAX ? QJsonValue(QJsonValue::Null) : QJsonValue(gps.eph / 100.0));
+        decoded.insert(QStringLiteral("vdop"), gps.epv == UINT16_MAX ? QJsonValue(QJsonValue::Null) : QJsonValue(gps.epv / 100.0));
+        decoded.insert(QStringLiteral("groundSpeedMps"), gps.vel == UINT16_MAX ? QJsonValue(QJsonValue::Null) : QJsonValue(gps.vel / 100.0));
+        decoded.insert(QStringLiteral("courseOverGroundDeg"), gps.cog == UINT16_MAX ? QJsonValue(QJsonValue::Null) : QJsonValue(gps.cog / 100.0));
+        decoded.insert(QStringLiteral("semanticBoundary"), QStringLiteral("eph/epv are scaled HDOP/VDOP, not uORB sensor_gps accuracy in metres. Unknown sentinel values are null in normalized fields."));
         break;
     }
     case MAVLINK_MSG_ID_ATTITUDE: {

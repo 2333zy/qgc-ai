@@ -38,6 +38,7 @@ public:
     bool isSafeParameterName(const QString &paramName) const;
     bool isWhitelistedConsoleCommand(const QString &command) const;
     bool isSafeMavlinkMessageId(int messageId) const;
+    QList<int> safeMavlinkMessageIds() const;
     bool validateLowPrivilegeMavlinkTool(Vehicle *vehicle, const QString &toolName, QString *errorText) const;
     QList<AutomaticToolRequest> automaticToolsForQuestion(const QString &question, int maximumTools) const;
 

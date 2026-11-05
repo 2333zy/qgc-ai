@@ -23,6 +23,7 @@
 #include "VehicleBatteryFactGroup.h"
 
 #include <QtCore/QJsonDocument>
+#include <QtCore/QSet>
 #include <QtQml/QQmlComponent>
 #include <QtQml/QQmlEngine>
 #include <QtTest/QSignalSpy>
@@ -491,6 +492,101 @@ void AIDiagnosticControllerTest::_consoleParameterComponentBoundary_test()
     QCOMPARE(result.value(QStringLiteral("status")).toString(), QStringLiteral("rejected"));
     QVERIFY(!controller._buildAIToolCommand(toolCall(QStringLiteral("query_px4_param"),
         QJsonObject{{QStringLiteral("param_name"), QStringLiteral("EKF2_EV_CTRL; reboot")}}), &command, &result));
+}
+
+void AIDiagnosticControllerTest::_requestMessageValidationAndEvidence_test()
+{
+    AIDiagnosticController controller;
+    Vehicle vehicle(MAV_AUTOPILOT_PX4, MAV_TYPE_QUADROTOR);
+    controller._bindRequestVehicle(&vehicle);
+    AIDiagnosticController::PendingConsoleToolCommand command;
+    QJsonObject result;
+    const QJsonObject arguments{{QStringLiteral("message_id"), MAVLINK_MSG_ID_GPS_RAW_INT}};
+    QVERIFY(controller._buildAIToolCommand(toolCall(QStringLiteral("request_mavlink_message"), arguments), &command, &result));
+    QVERIFY(controller._toolRequiresUserApproval(command));
+    const auto validCommand = command;
+    for (const QJsonObject &invalid : {
+        QJsonObject{{QStringLiteral("message_id"), MAVLINK_MSG_ID_COMMAND_LONG}},
+        QJsonObject{{QStringLiteral("message_id"), 24.5}},
+        QJsonObject{{QStringLiteral("message_id"), QStringLiteral("24")}},
+        QJsonObject{{QStringLiteral("message_id"), 24}, {QStringLiteral("component_id"), 256}},
+        QJsonObject{{QStringLiteral("message_id"), 24}, {QStringLiteral("component_id"), 0}}}) {
+        QVERIFY(!controller._buildAIToolCommand(toolCall(QStringLiteral("request_mavlink_message"), invalid), &command, &result));
+        QCOMPARE(result.value(QStringLiteral("status")).toString(), QStringLiteral("invalid_arguments"));
+    }
+    mavlink_gps_raw_int_t gps{};
+    gps.eph = gps.epv = gps.vel = gps.cog = UINT16_MAX;
+    gps.satellites_visible = UINT8_MAX;
+    mavlink_message_t message{};
+    mavlink_msg_gps_raw_int_encode(vehicle.id(), validCommand.componentId, &message, &gps);
+    result = controller._requestMessageToolResult(validCommand, MAV_RESULT_ACCEPTED, Vehicle::RequestMessageNoFailure, message);
+    QCOMPARE(result.value(QStringLiteral("status")).toString(), QStringLiteral("ok"));
+    QJsonObject data = result.value(QStringLiteral("data")).toObject();
+    QVERIFY(data.value(QStringLiteral("messageMatchesRequest")).toBool());
+    const QJsonObject decoded = data.value(QStringLiteral("message")).toObject().value(QStringLiteral("decoded")).toObject();
+    QVERIFY(decoded.value(QStringLiteral("hdop")).isNull());
+    QVERIFY(decoded.value(QStringLiteral("satellitesVisible")).isNull());
+    QVERIFY(decoded.value(QStringLiteral("groundSpeedMps")).isNull());
+    ++message.sysid;
+    result = controller._requestMessageToolResult(validCommand, MAV_RESULT_ACCEPTED, Vehicle::RequestMessageNoFailure, message);
+    QCOMPARE(result.value(QStringLiteral("status")).toString(), QStringLiteral("error"));
+    QVERIFY(!result.value(QStringLiteral("data")).toObject().contains(QStringLiteral("message")));
+    result = controller._requestMessageToolResult(validCommand, MAV_RESULT_FAILED, Vehicle::RequestMessageFailureMessageNotReceived, message);
+    QCOMPARE(result.value(QStringLiteral("status")).toString(), QStringLiteral("timeout"));
+    result = controller._requestMessageToolResult(validCommand, MAV_RESULT_UNSUPPORTED, Vehicle::RequestMessageFailureCommandError, message);
+    QCOMPARE(result.value(QStringLiteral("status")).toString(), QStringLiteral("unsupported"));
+    result = controller._requestMessageToolResult(validCommand, MAV_RESULT_DENIED, Vehicle::RequestMessageFailureCommandError, message);
+    QCOMPARE(result.value(QStringLiteral("status")).toString(), QStringLiteral("rejected"));
+}
+
+void AIDiagnosticControllerTest::_requestMessageOldGenerationIsolation_test()
+{
+    AIDiagnosticController controller;
+    Vehicle vehicle(MAV_AUTOPILOT_PX4, MAV_TYPE_QUADROTOR);
+    controller._bindRequestVehicle(&vehicle);
+    AIDiagnosticController::PendingConsoleToolCommand command;
+    command.toolCallId = QStringLiteral("reused_call_id");
+    command.toolName = QStringLiteral("request_mavlink_message");
+    command.messageId = MAVLINK_MSG_ID_GPS_RAW_INT;
+    auto *callback = new AIDiagnosticController::AIToolCallbackData;
+    callback->controller = &controller;
+    callback->vehicle = &vehicle;
+    callback->toolCommand = command;
+    callback->requestGeneration = controller._requestGeneration;
+    controller._clearPendingChatState();
+    controller._bindRequestVehicle(&vehicle);
+    controller._activeMavlinkToolCommand = command;
+    mavlink_message_t message{};
+    AIDiagnosticController::_requestMessageResultHandler(callback, MAV_RESULT_ACCEPTED, Vehicle::RequestMessageNoFailure, message);
+    QCOMPARE(controller._activeMavlinkToolCommand.toolCallId, command.toolCallId);
+    QVERIFY(controller._pendingToolResultMessages.isEmpty());
+    QVERIFY(!controller._reply);
+}
+
+void AIDiagnosticControllerTest::_toolBatchApprovalPreservesRemainingCalls_test()
+{
+    AIDiagnosticController controller;
+    Vehicle vehicle(MAV_AUTOPILOT_PX4, MAV_TYPE_QUADROTOR);
+    controller._bindRequestVehicle(&vehicle);
+    controller._remainingLowPrivilegeMavlinkCommands = 1;
+    controller._remainingConsoleCommands = 3;
+    const QJsonObject arguments{{QStringLiteral("message_id"), MAVLINK_MSG_ID_GPS_RAW_INT}};
+    controller._startToolExecution(QJsonArray{
+        toolCall(QStringLiteral("request_mavlink_message"), arguments, QStringLiteral("request")),
+        toolCall(QStringLiteral("get_health_report"), QJsonObject(), QStringLiteral("health")),
+        toolCall(QStringLiteral("get_vehicle_status"), QJsonObject(), QStringLiteral("status")),
+        toolCall(QStringLiteral("request_mavlink_message"), arguments, QStringLiteral("over_budget"))
+    });
+    QVERIFY(controller.pendingActionAvailable());
+    QCOMPARE(controller._pendingApprovalToolCommand.toolCallId, QStringLiteral("request"));
+    QCOMPARE(controller._remainingLowPrivilegeMavlinkCommands, 0);
+    QCOMPARE(controller._pendingToolResultMessages.size(), 3);
+    QSet<QString> ids;
+    for (const QJsonValue &value : controller._pendingToolResultMessages) ids.insert(value.toObject().value(QStringLiteral("tool_call_id")).toString());
+    QVERIFY(ids.contains(QStringLiteral("health")));
+    QVERIFY(ids.contains(QStringLiteral("status")));
+    QVERIFY(ids.contains(QStringLiteral("over_budget")));
+    QVERIFY(!controller._reply); // Nothing is sent to the model before the batch is complete.
 }
 
 void AIDiagnosticControllerTest::_assistantPagesLoad_test()

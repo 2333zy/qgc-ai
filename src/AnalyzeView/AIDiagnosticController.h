@@ -117,6 +117,7 @@ private:
         QPointer<AIDiagnosticController> controller;
         QPointer<Vehicle> vehicle;
         PendingConsoleToolCommand toolCommand;
+        quint64 requestGeneration = 0;
     };
 
     static QString _responseLanguagePolicy();
@@ -168,6 +169,7 @@ private:
     QJsonObject _consoleToolResult(const PendingConsoleToolCommand &toolCommand, const QString &output, bool outputTruncated) const;
     void _finishActiveConsoleToolCommand();
     void _finishActiveMavlinkToolCommand(const PendingConsoleToolCommand &toolCommand, const QJsonObject &result);
+    QJsonObject _requestMessageToolResult(const PendingConsoleToolCommand &toolCommand, MAV_RESULT commandResult, Vehicle::RequestMessageResultHandlerFailureCode_t failureCode, const mavlink_message_t &message) const;
     void _finishToolExecution();
     void _clearConsoleToolExecution(bool sendClose);
     void _sendSerialData(const QByteArray &data, bool close = false);
