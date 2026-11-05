@@ -67,6 +67,8 @@ public:
     bool canTakeoff() const { return _canTakeoff; }
     bool canStartMission() const { return _canStartMission; }
     bool hasWarningsOrErrors() const { return _hasWarningsOrErrors; }
+    bool takeoffCheckAvailable() const { return _supported && _takeoffModeGroup >= 0; }
+    bool missionCheckAvailable() const { return _supported && _missionModeGroup >= 0; }
 
     const QString& gpsState() const { return _gpsState; }
 

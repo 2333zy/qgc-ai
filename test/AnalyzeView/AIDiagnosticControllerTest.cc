@@ -15,6 +15,7 @@
 #include "PX4DiagnosticEvidence.h"
 #include "PX4DiagnosticProvider.h"
 #include "ParameterManager.h"
+#include "HealthAndArmingCheckReport.h"
 #include "QGCMAVLink.h"
 #include "SettingsManager.h"
 #include "Vehicle.h"
@@ -294,6 +295,42 @@ void AIDiagnosticControllerTest::_parameterSearchPagination_test()
         result = _immediateToolResult(controller, QStringLiteral("search_parameters"), invalid);
         QCOMPARE(result.value(QStringLiteral("status")).toString(), QStringLiteral("invalid_arguments"));
     }
+}
+
+void AIDiagnosticControllerTest::_healthReportUnknownPermissions_test()
+{
+    AIDiagnosticController controller;
+    Vehicle vehicle(MAV_AUTOPILOT_PX4, MAV_TYPE_QUADROTOR);
+    controller._bindRequestVehicle(&vehicle);
+    HealthAndArmingCheckReport *report = vehicle.healthAndArmingCheckReport();
+    QVERIFY(!report->supported());
+    QVERIFY(report->canTakeoff()); // Internal default must not become evidence.
+    QJsonObject result = _immediateToolResult(controller, QStringLiteral("get_health_report"));
+    QCOMPARE(result.value(QStringLiteral("status")).toString(), QStringLiteral("unavailable"));
+    QJsonObject data = result.value(QStringLiteral("data")).toObject();
+    QVERIFY(!data.value(QStringLiteral("available")).toBool());
+    QVERIFY(data.value(QStringLiteral("canArm")).isNull());
+    QVERIFY(data.value(QStringLiteral("canTakeoff")).isNull());
+    QVERIFY(data.value(QStringLiteral("hasWarningsOrErrors")).isNull());
+    // The initial model snapshot must use the same safe serialization.
+    data = controller._buildVehicleSnapshot(&vehicle).value(QStringLiteral("healthAndArmingCheckReport")).toObject();
+    QVERIFY(data.value(QStringLiteral("canTakeoff")).isNull());
+
+    events::HealthAndArmingChecks::Results checks;
+    report->update(MAV_COMP_ID_AUTOPILOT1, checks, 0);
+    result = _immediateToolResult(controller, QStringLiteral("get_health_report"));
+    QCOMPARE(result.value(QStringLiteral("status")).toString(), QStringLiteral("partial"));
+    data = result.value(QStringLiteral("data")).toObject();
+    QVERIFY(data.value(QStringLiteral("canArm")).isBool());
+    QVERIFY(data.value(QStringLiteral("canTakeoff")).isNull());
+    QVERIFY(data.value(QStringLiteral("canStartMission")).isNull());
+    report->setModeGroups(0, 0);
+    report->update(MAV_COMP_ID_AUTOPILOT1, checks, 0);
+    result = _immediateToolResult(controller, QStringLiteral("get_health_report"));
+    QCOMPARE(result.value(QStringLiteral("status")).toString(), QStringLiteral("ok"));
+    data = result.value(QStringLiteral("data")).toObject();
+    QVERIFY(data.value(QStringLiteral("canTakeoff")).isBool());
+    QVERIFY(!data.value(QStringLiteral("canTakeoff")).toBool());
 }
 
 void AIDiagnosticControllerTest::_assistantPagesLoad_test()

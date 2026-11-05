@@ -165,13 +165,18 @@ QJsonObject AIDiagnosticContextBuilder::buildHealthAndArmingCheckReport(Vehicle 
     }
 
     HealthAndArmingCheckReport *report = vehicle->healthAndArmingCheckReport();
-    object.insert(QStringLiteral("available"), true);
+    object.insert(QStringLiteral("available"), report->supported());
     object.insert(QStringLiteral("supported"), report->supported());
-    object.insert(QStringLiteral("canArm"), report->canArm());
-    object.insert(QStringLiteral("canTakeoff"), report->canTakeoff());
-    object.insert(QStringLiteral("canStartMission"), report->canStartMission());
-    object.insert(QStringLiteral("hasWarningsOrErrors"), report->hasWarningsOrErrors());
-    object.insert(QStringLiteral("gpsState"), report->gpsState());
+    object.insert(QStringLiteral("canArm"), report->supported() ? QJsonValue(report->canArm()) : QJsonValue(QJsonValue::Null));
+    object.insert(QStringLiteral("canTakeoffAvailable"), report->takeoffCheckAvailable());
+    object.insert(QStringLiteral("canTakeoff"), report->takeoffCheckAvailable() ? QJsonValue(report->canTakeoff()) : QJsonValue(QJsonValue::Null));
+    object.insert(QStringLiteral("canStartMissionAvailable"), report->missionCheckAvailable());
+    object.insert(QStringLiteral("canStartMission"), report->missionCheckAvailable() ? QJsonValue(report->canStartMission()) : QJsonValue(QJsonValue::Null));
+    object.insert(QStringLiteral("hasWarningsOrErrors"), report->supported() ? QJsonValue(report->hasWarningsOrErrors()) : QJsonValue(QJsonValue::Null));
+    object.insert(QStringLiteral("gpsState"), report->supported() && !report->gpsState().isEmpty() ? QJsonValue(report->gpsState()) : QJsonValue(QJsonValue::Null));
+    object.insert(QStringLiteral("flightMode"), vehicle->flightMode());
+    object.insert(QStringLiteral("freshness"), QJsonObject{{QStringLiteral("state"), QStringLiteral("unknown")}});
+    object.insert(QStringLiteral("semanticBoundary"), QStringLiteral("Cached PX4 checks for known mode groups only. Null permissions are unknown. A supported report or canTakeoff=true is not a complete preflight clearance."));
 
     QJsonArray problems;
     if (QmlObjectListModel *problemModel = report->problemsForCurrentMode()) {

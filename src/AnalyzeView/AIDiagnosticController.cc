@@ -891,7 +891,7 @@ QJsonArray AIDiagnosticController::_buildToolDefinitions() const
             { QStringLiteral("type"), QStringLiteral("function") },
             { QStringLiteral("function"), QJsonObject{
                 { QStringLiteral("name"), QStringLiteral("get_health_report") },
-                { QStringLiteral("description"), QStringLiteral("Return the PX4 health and arming check report currently known to QGroundControl.") },
+                { QStringLiteral("description"), QStringLiteral("Read cached PX4 health/arming problems and mode-specific permissions. Unsupported or not-yet-received reports and unknown mode permissions are explicit nulls, never default true. A reported permission does not establish full preflight safety; reception age is unknown.") },
                 { QStringLiteral("parameters"), emptyParameters }
             } }
         },
@@ -1611,7 +1611,14 @@ QJsonObject AIDiagnosticController::_executeImmediateToolCommand(const PendingCo
     }
 
     if (toolCommand.toolName == QStringLiteral("get_health_report")) {
-        return okResult(tr("PX4 health and arming check report returned."), _buildHealthAndArmingCheckReportJson(vehicle));
+        const QJsonObject data = _buildHealthAndArmingCheckReportJson(vehicle);
+        const QString status = !data.value(QStringLiteral("available")).toBool() ? QStringLiteral("unavailable")
+            : vehicle->vehicleLinkManager()->communicationLost() ? QStringLiteral("stale")
+            : !data.value(QStringLiteral("canTakeoffAvailable")).toBool() || !data.value(QStringLiteral("canStartMissionAvailable")).toBool() ? QStringLiteral("partial") : QStringLiteral("ok");
+        QJsonObject result = _toolResultObject(toolCommand.toolCallId, toolCommand.toolName, toolCommand.arguments, status,
+            QStringLiteral("PX4 health/arming evidence. Unknown permissions cannot be interpreted as pass; battery, sensor, position and link checks are separate evidence."));
+        result.insert(QStringLiteral("data"), data);
+        return result;
     }
 
     if (toolCommand.toolName == QStringLiteral("get_link_status")) {
