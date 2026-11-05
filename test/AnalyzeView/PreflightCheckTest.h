@@ -20,4 +20,10 @@ private slots:
     void _healthModeAndProblems();
     void _healthCacheLifecycle();
     void _healthInvalidatedOnLinkLoss();
+    void _manualCheckWithoutVehicle();
+    void _manualCheckTimeoutAndHistory();
+    void _manualCheckCancelAndVehicleSwitch();
+    void _manualCheckAcceptsArrivingHealthReport();
+    void _manualResultInvalidationPreservesEvidence();
+    void _panelLoadsAndDisplaysEvidence();
 };

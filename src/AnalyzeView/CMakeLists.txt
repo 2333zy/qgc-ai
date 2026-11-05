@@ -19,6 +19,8 @@ target_sources(${CMAKE_PROJECT_NAME}
         AIDiagnosticProvider.h
         PreflightCheckEngine.cc
         PreflightCheckEngine.h
+        PreflightCheckController.cc
+        PreflightCheckController.h
         AIProviderPreset.cc
         AIProviderPreset.h
         PX4DiagnosticEvidence.cc
@@ -51,6 +53,7 @@ qt_add_qml_module(AnalyzeViewModule
     RESOURCE_PREFIX /qml
     QML_FILES
         AIDiagnosticPage.qml
+        AIPreflightPanel.qml
         AnalyzeView.qml
         GeoTagPage.qml
         LogDownloadPage.qml

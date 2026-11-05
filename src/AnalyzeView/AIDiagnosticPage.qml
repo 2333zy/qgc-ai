@@ -176,6 +176,10 @@ AnalyzePage {
                 }
             }
 
+            AIPreflightPanel {
+                Layout.fillWidth: true
+            }
+
             QGCLabel {
                 Layout.fillWidth: true
                 visible:          !aiController.configured

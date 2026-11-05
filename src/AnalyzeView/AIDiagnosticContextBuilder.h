@@ -30,6 +30,7 @@ public:
                                     const QString &consoleAttachment,
                                     bool consoleAttachmentTruncated);
     static QJsonObject buildVehicleSnapshot(Vehicle *vehicle, const QJsonObject &px4DiagnosticEvidence);
+    static QJsonObject buildPreflightSnapshot(Vehicle *vehicle);
     static QJsonObject buildHealthAndArmingCheckReport(Vehicle *vehicle);
     static QJsonObject buildLinkStatus(Vehicle *vehicle);
     static QJsonObject factGroupToJson(const FactGroup *factGroup, qint64 maxAgeMsecs = 5000);

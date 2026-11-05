@@ -2,13 +2,25 @@
 
 #include "AIDiagnosticContextBuilder.h"
 #include "PreflightCheckEngine.h"
+#include "PreflightCheckController.h"
 #include "HealthAndArmingCheckReport.h"
 #include "VehicleLinkManager.h"
 #include "Vehicle.h"
 #include "VehicleBatteryFactGroup.h"
+#include "QmlObjectListModel.h"
+#include "QGCPalette.h"
 
 #include <QtCore/QDateTime>
 #include <QtCore/QJsonArray>
+#include <QtCore/QDir>
+#include <QtCore/QJsonDocument>
+#include <QtCore/QtMath>
+#include <QtGui/QImage>
+#include <QtQml/QQmlComponent>
+#include <QtQml/QQmlEngine>
+#include <QtQuick/QQuickItem>
+#include <QtQuick/QQuickWindow>
+#include <QtTest/QSignalSpy>
 #include <QtTest/QTest>
 
 #include <algorithm>
@@ -63,6 +75,25 @@ QJsonObject evaluateBattery(const QString &field, const QJsonObject &value)
 QString firstStatus(const QJsonObject &report)
 {
     return report.value(QStringLiteral("items")).toArray().first().toObject().value(QStringLiteral("status")).toString();
+}
+
+void provideCompleteBatteryTelemetry(Vehicle *vehicle)
+{
+    // MockLink deliberately publishes a second battery with unknown voltage.
+    // Supply valid BATTERY_STATUS samples explicitly for tests that require a
+    // complete collection; the timeout test keeps MockLink's missing evidence.
+    for (int i = 0; i < vehicle->batteries()->count(); ++i) {
+        FactGroup *group = qobject_cast<FactGroup*>(vehicle->batteries()->get(i));
+        mavlink_battery_status_t status{};
+        status.id = group->getFact(QStringLiteral("id"))->rawValue().toInt();
+        status.battery_remaining = 80;
+        status.charge_state = MAV_BATTERY_CHARGE_STATE_OK;
+        std::fill(std::begin(status.voltages), std::end(status.voltages), UINT16_MAX);
+        status.voltages[0] = 22200;
+        mavlink_message_t message{};
+        mavlink_msg_battery_status_encode(vehicle->id(), MAV_COMP_ID_AUTOPILOT1, &message, &status);
+        group->handleMessage(vehicle, message);
+    }
 }
 
 } // namespace
@@ -187,7 +218,7 @@ void PreflightCheckTest::_batteryTelemetryAdapter()
     VehicleBatteryFactGroup::handleMessageForFactGroupCreation(&vehicle, message);
     vehicle.getFactGroup(QStringLiteral("battery7"))->handleMessage(&vehicle, message);
     QJsonObject input = snapshot();
-    input.insert(QStringLiteral("batteries"), AIDiagnosticContextBuilder::buildVehicleSnapshot(&vehicle, QJsonObject()).value(QStringLiteral("batteries")));
+    input.insert(QStringLiteral("batteries"), AIDiagnosticContextBuilder::buildPreflightSnapshot(&vehicle).value(QStringLiteral("batteries")));
     const QJsonObject report = PreflightCheckEngine::evaluate(input, PreflightCheckEngine::Profile());
     QCOMPARE(firstStatus(report), QStringLiteral("passed"));
     const QJsonArray values = report.value(QStringLiteral("items")).toArray().first().toObject().value(QStringLiteral("evidence")).toArray();
@@ -292,4 +323,183 @@ void PreflightCheckTest::_healthInvalidatedOnLinkLoss()
     _mockLink->setCommLost(true);
     QTRY_VERIFY_WITH_TIMEOUT(_vehicle->vehicleLinkManager()->communicationLost(), 7000);
     QVERIFY(!report->valid());
+}
+
+void PreflightCheckTest::_manualCheckWithoutVehicle()
+{
+    PreflightCheckController controller;
+    controller._bindVehicle(nullptr);
+    controller.startCheck();
+    QVERIFY(!controller.busy());
+    QVERIFY(!controller.canCheck());
+    QVERIFY(!controller.resultCurrent());
+    const QVariantMap report = controller.report();
+    QVERIFY(!report.value(QStringLiteral("checkId")).toString().isEmpty());
+    QCOMPARE(report.value(QStringLiteral("summary")).toMap().value(QStringLiteral("incompleteCount")).toInt(), 2);
+    QCOMPARE(controller.reportHistory().size(), 1);
+    QCOMPARE(report.value(QStringLiteral("profile")).toMap().value(QStringLiteral("minimumBatteryPercent")).toDouble(), 40.0);
+}
+
+void PreflightCheckTest::_manualCheckTimeoutAndHistory()
+{
+    _connectMockLink();
+    PreflightCheckController controller;
+    controller._dataWaitTimeoutMs = 30;
+    QSignalSpy reports(&controller, &PreflightCheckController::reportChanged);
+    controller.startCheck();
+    QVERIFY(controller.busy());
+    QElapsedTimer captureDuration;
+    captureDuration.start();
+    const QJsonObject captured = controller._capture();
+    QVERIFY(captureDuration.elapsed() < 500);
+    QVERIFY(!captured.contains(QStringLiteral("factGroups")));
+    QTRY_COMPARE_WITH_TIMEOUT(reports.count(), 1, 1500);
+    QVERIFY(!controller.busy());
+    const QVariantMap first = controller.report();
+    QVERIFY(first.value(QStringLiteral("collectionTimedOut")).toBool());
+    QCOMPARE(first.value(QStringLiteral("summary")).toMap().value(QStringLiteral("status")).toString(), QStringLiteral("incomplete"));
+    controller.setMinimumBatteryPercent(60);
+    QVERIFY(!controller.resultCurrent());
+    controller.startCheck();
+    QTRY_COMPARE_WITH_TIMEOUT(reports.count(), 2, 1500);
+    QVERIFY(first.value(QStringLiteral("checkId")) != controller.report().value(QStringLiteral("checkId")));
+    QCOMPARE(controller.reportHistory().size(), 2);
+    QCOMPARE(controller.reportHistory().first().toMap(), first);
+    QCOMPARE(controller.report().value(QStringLiteral("profile")).toMap().value(QStringLiteral("minimumBatteryPercent")).toDouble(), 60.0);
+    controller.setMinimumBatteryPercent(-1);
+    QCOMPARE(controller.minimumBatteryPercent(), 60.0);
+}
+
+void PreflightCheckTest::_manualCheckCancelAndVehicleSwitch()
+{
+    _connectMockLink();
+    PreflightCheckController controller;
+    QSignalSpy reports(&controller, &PreflightCheckController::reportChanged);
+    controller.startCheck();
+    QVERIFY(controller.busy());
+    controller.cancel();
+    QVERIFY(!controller.busy());
+    controller.startCheck();
+    QVERIFY(controller.busy());
+    controller._bindVehicle(nullptr);
+    QVERIFY(!controller.busy());
+    QTest::qWait(300);
+    QCOMPARE(reports.count(), 0);
+    QVERIFY(controller.report().isEmpty());
+}
+
+void PreflightCheckTest::_manualCheckAcceptsArrivingHealthReport()
+{
+    _connectMockLink();
+    PreflightCheckController controller;
+    controller.startCheck();
+    QVERIFY(controller.busy());
+    events::HealthAndArmingChecks::Results checks;
+    _vehicle->healthAndArmingCheckReport()->setModeGroups(0, 0);
+    _vehicle->healthAndArmingCheckReport()->update(MAV_COMP_ID_AUTOPILOT1, checks, 0);
+    provideCompleteBatteryTelemetry(_vehicle);
+    controller._sample();
+    QVERIFY(!controller.busy());
+    const QVariantMap result = controller.report();
+    QVERIFY(!result.value(QStringLiteral("collectionTimedOut")).toBool());
+    QCOMPARE(result.value(QStringLiteral("summary")).toMap().value(QStringLiteral("status")).toString(), QStringLiteral("blocked"));
+    QCOMPARE(result.value(QStringLiteral("items")).toList().last().toMap().value(QStringLiteral("id")).toString(), QStringLiteral("health"));
+    QVERIFY(controller.resultCurrent());
+}
+
+void PreflightCheckTest::_manualResultInvalidationPreservesEvidence()
+{
+    _connectMockLink();
+    events::HealthAndArmingChecks::Results checks;
+    _vehicle->healthAndArmingCheckReport()->setModeGroups(0, 0);
+    _vehicle->healthAndArmingCheckReport()->update(MAV_COMP_ID_AUTOPILOT1, checks, 0);
+    provideCompleteBatteryTelemetry(_vehicle);
+    PreflightCheckController controller;
+    controller.startCheck();
+    QVERIFY(!controller.busy());
+    QVERIFY(controller.resultCurrent());
+    const QVariantMap original = controller.report();
+    _vehicle->healthAndArmingCheckReport()->invalidate();
+    controller._sample();
+    QVERIFY(!controller.resultCurrent());
+    QCOMPARE(controller.report(), original);
+    QCOMPARE(controller.reportHistory().first().toMap(), original);
+}
+
+void PreflightCheckTest::_panelLoadsAndDisplaysEvidence()
+{
+    QQmlEngine engine;
+    engine.addImportPath(QStringLiteral("qrc:/qml"));
+    QSignalSpy warnings(&engine, &QQmlEngine::warnings);
+    QQmlComponent component(&engine, QUrl(QStringLiteral("qrc:/qml/QGroundControl/AnalyzeView/AIPreflightPanel.qml")));
+    QVERIFY2(component.isReady(), qPrintable(component.errorString()));
+    QQuickWindow window;
+    QGCPalette palette;
+    window.setColor(palette.window());
+    QScopedPointer<QObject> panel(component.create());
+    QVERIFY2(panel, qPrintable(component.errorString()));
+    QQuickItem *visual = qobject_cast<QQuickItem*>(panel.data());
+    QVERIFY(visual);
+    PreflightCheckController *controller = panel->findChild<PreflightCheckController*>(QStringLiteral("localPreflightController"));
+    QVERIFY(controller);
+    controller->_bindVehicle(nullptr);
+    QObject *button = panel->findChild<QObject*>(QStringLiteral("runLocalPreflightButton"));
+    QVERIFY(button);
+    QVERIFY(!button->property("enabled").toBool());
+    QJsonObject input = snapshot();
+    QJsonObject health = input.value(QStringLiteral("healthAndArmingCheckReport")).toObject();
+    health.insert(QStringLiteral("canArm"), false);
+    input.insert(QStringLiteral("healthAndArmingCheckReport"), health);
+    controller->_checkId = QStringLiteral("layout-test");
+    controller->_wait.start();
+    controller->_finish(PreflightCheckEngine::evaluate(input, PreflightCheckEngine::Profile()), false);
+    QVERIFY(panel->property("hasReport").toBool());
+    panel->setProperty("detailsExpanded", true);
+    visual->setParentItem(window.contentItem());
+    visual->setWidth(720);
+    visual->setHeight(visual->implicitHeight());
+    window.resize(720, qCeil(visual->implicitHeight()));
+    window.show();
+    QTest::qWait(150);
+    const auto findItems = [](QQuickItem *parent, const auto &self) -> QList<QObject*> {
+        QList<QObject*> matches;
+        for (QQuickItem *child : parent->childItems()) {
+            if (child->objectName() == QStringLiteral("preflightCheckItem")) matches.append(child);
+            matches.append(self(child, self));
+        }
+        return matches;
+    };
+    const auto items = findItems(visual, findItems);
+    QCOMPARE(items.size(), 2);
+    for (QObject *check : items) check->setProperty("evidenceExpanded", true);
+    QTest::qWait(150);
+    for (int width : {720, 420}) {
+        visual->setWidth(width);
+        visual->setHeight(visual->implicitHeight());
+        window.resize(width, qCeil(visual->implicitHeight()));
+        QTest::qWait(100);
+        for (QObject *check : items) {
+            const QQuickItem *item = qobject_cast<QQuickItem*>(check);
+            QVERIFY(item && item->width() > 0 && item->width() <= width);
+        }
+        const QImage screenshot = window.grabWindow();
+        const QString outputDirectory = qEnvironmentVariable("QGC_UNITTEST_OUTPUT");
+        if (!screenshot.isNull() && !outputDirectory.isEmpty()) {
+            QVERIFY(screenshot.save(QDir(outputDirectory).filePath(QStringLiteral("preflight-panel-%1.png").arg(width))));
+        }
+    }
+    QObject *scroll = panel->findChild<QObject*>(QStringLiteral("preflightResultsScroll"));
+    QVERIFY(scroll);
+    scroll->setProperty("contentY", qMax(0.0, scroll->property("contentHeight").toDouble() - scroll->property("height").toDouble()));
+    QTest::qWait(100);
+    const QImage healthScreenshot = window.grabWindow();
+    if (!healthScreenshot.isNull() && !qEnvironmentVariable("QGC_UNITTEST_OUTPUT").isEmpty()) {
+        QVERIFY(healthScreenshot.save(QDir(qEnvironmentVariable("QGC_UNITTEST_OUTPUT")).filePath(QStringLiteral("preflight-panel-health.png"))));
+    }
+    for (const QList<QVariant> &notification : warnings) {
+        const auto errors = notification.first().value<QList<QQmlError>>();
+        for (const QQmlError &error : errors) {
+            QVERIFY2(!error.url().fileName().startsWith(QStringLiteral("AIPreflightPanel")), qPrintable(error.toString()));
+        }
+    }
 }

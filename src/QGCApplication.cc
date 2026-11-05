@@ -50,6 +50,7 @@
 #include "LogDownloadController.h"
 #include "MAVLinkChartController.h"
 #include "AIDiagnosticController.h"
+#include "PreflightCheckController.h"
 #include "MAVLinkConsoleController.h"
 #include "MAVLinkProtocol.h"
 #include "MissionManager.h"
@@ -293,6 +294,7 @@ void QGCApplication::init()
     qmlRegisterType<GeoTagController>("QGroundControl.Controllers", 1, 0, "GeoTagController");
     qmlRegisterType<LogDownloadController>("QGroundControl.Controllers", 1, 0, "LogDownloadController");
     qmlRegisterType<AIDiagnosticController>("QGroundControl.Controllers", 1, 0, "AIDiagnosticController");
+    qmlRegisterType<PreflightCheckController>("QGroundControl.Controllers", 1, 0, "PreflightCheckController");
     qmlRegisterType<MAVLinkConsoleController>("QGroundControl.Controllers", 1, 0, "MAVLinkConsoleController");
 
 

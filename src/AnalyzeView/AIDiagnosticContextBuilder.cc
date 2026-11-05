@@ -131,6 +131,43 @@ QJsonObject AIDiagnosticContextBuilder::_coordinateToJson(const QGeoCoordinate &
     return object;
 }
 
+QJsonObject AIDiagnosticContextBuilder::buildPreflightSnapshot(Vehicle *vehicle)
+{
+    QJsonObject snapshot{
+        {QStringLiteral("activeVehicle"), vehicle != nullptr},
+        {QStringLiteral("firmware"), QJsonObject{{QStringLiteral("supported"), vehicle && vehicle->px4Firmware()}}}
+    };
+    if (!vehicle) return snapshot;
+    snapshot.insert(QStringLiteral("core"), QJsonObject{
+        {QStringLiteral("vehicleId"), vehicle->id()}, {QStringLiteral("flightMode"), vehicle->flightMode()},
+        {QStringLiteral("armed"), vehicle->armed()}, {QStringLiteral("flying"), vehicle->flying()},
+        {QStringLiteral("communicationLost"), vehicle->vehicleLinkManager()->communicationLost()}
+    });
+    snapshot.insert(QStringLiteral("linkStatus"), buildLinkStatus(vehicle));
+    snapshot.insert(QStringLiteral("healthAndArmingCheckReport"), buildHealthAndArmingCheckReport(vehicle));
+    QJsonArray batteries;
+    QmlObjectListModel *model = vehicle->batteries();
+    for (int i = 0; i < model->count(); ++i) {
+        const FactGroup *group = qobject_cast<const FactGroup*>(model->get(i));
+        if (!group) continue;
+        QJsonObject facts;
+        for (const QString &name : {QStringLiteral("id"), QStringLiteral("percentRemaining"), QStringLiteral("voltage"), QStringLiteral("chargeState")}) {
+            const Fact *fact = group->getFact(name);
+            if (!fact) continue;
+            const QJsonValue value = _variantToJson(fact->rawValue());
+            facts.insert(name, QJsonObject{
+                {QStringLiteral("available"), true}, {QStringLiteral("valueValid"), !value.isNull()},
+                {QStringLiteral("rawValue"), value}, {QStringLiteral("rawUnits"), fact->rawUnits()},
+                {QStringLiteral("freshness"), _telemetryFreshness(group, name, 5000)}
+            });
+        }
+        batteries.append(QJsonObject{{QStringLiteral("available"), true},
+            {QStringLiteral("telemetryAvailable"), group->telemetryAvailable()}, {QStringLiteral("facts"), facts}});
+    }
+    snapshot.insert(QStringLiteral("batteries"), batteries);
+    return snapshot;
+}
+
 QJsonObject AIDiagnosticContextBuilder::_buildSysStatusSensorInfo(Vehicle *vehicle)
 {
     QJsonObject object;

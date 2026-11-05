@@ -18979,4 +18979,325 @@ ROTATION_NONE indicates component points in direction of flight.</source>
       <translation>null</translation>
     </message>
   </context>
+  <context>
+    <name>PreflightCheckEngine</name>
+    <message>
+      <source>Unavailable</source>
+      <translation>不可用</translation>
+    </message>
+    <message>
+      <source>The available evidence meets this check's criteria.</source>
+      <translation>现有有效证据满足本项检查标准。</translation>
+    </message>
+    <message>
+      <source>Repeat the check after changing the aircraft state.</source>
+      <translation>飞行器状态变化后，请重新检查。</translation>
+    </message>
+    <message>
+      <source>The check profile is invalid.</source>
+      <translation>检查规则配置无效。</translation>
+    </message>
+    <message>
+      <source>No aircraft is connected.</source>
+      <translation>未连接飞行器。</translation>
+    </message>
+    <message>
+      <source>This check supports PX4 aircraft only.</source>
+      <translation>本轮检查仅支持 PX4 飞行器。</translation>
+    </message>
+    <message>
+      <source>A live aircraft connection and received telemetry are required.</source>
+      <translation>需要可用的飞行器连接及已收到的遥测数据。</translation>
+    </message>
+    <message>
+      <source>The aircraft's armed or flight state is unknown.</source>
+      <translation>飞行器的解锁或飞行状态未知。</translation>
+    </message>
+    <message>
+      <source>This preflight check applies only to a disarmed aircraft on the ground.</source>
+      <translation>本轮飞前检查仅适用于地面上未解锁的飞行器。</translation>
+    </message>
+    <message>
+      <source>Battery %1</source>
+      <translation>电池 %1</translation>
+    </message>
+    <message>
+      <source>Remaining charge at least %1%; valid positive pack voltage; no reported battery fault.</source>
+      <translation>剩余电量不低于 %1%；整包电压为有效正值；未上报电池故障。</translation>
+    </message>
+    <message>
+      <source>Remaining charge</source>
+      <translation>剩余电量</translation>
+    </message>
+    <message>
+      <source>Pack voltage</source>
+      <translation>整包电压</translation>
+    </message>
+    <message>
+      <source>Reported charge state</source>
+      <translation>飞控上报的电池状态</translation>
+    </message>
+    <message>
+      <source>Remaining charge is missing, invalid, or too old.</source>
+      <translation>剩余电量数据缺失、无效或已过期。</translation>
+    </message>
+    <message>
+      <source>Remaining charge %1% is below the configured %2%.</source>
+      <translation>剩余电量为 %1%，低于配置门槛 %2%。</translation>
+    </message>
+    <message>
+      <source>Pack voltage is missing, invalid, or too old.</source>
+      <translation>整包电压数据缺失、无效或已过期。</translation>
+    </message>
+    <message>
+      <source>The battery charge-state report is unavailable; check the battery manually.</source>
+      <translation>未取得有效的电池状态报告，请人工核查电池。</translation>
+    </message>
+    <message>
+      <source>The aircraft reports an abnormal battery charge state (code %1).</source>
+      <translation>飞控上报电池状态异常（状态码 %1）。</translation>
+    </message>
+    <message>
+      <source>The battery is reported as charging; verify its readiness manually.</source>
+      <translation>飞控上报电池正在充电，请人工确认电池是否准备就绪。</translation>
+    </message>
+    <message>
+      <source>The battery charge state is undefined or unrecognized; check the battery manually.</source>
+      <translation>电池状态未定义或无法识别，请人工核查电池。</translation>
+    </message>
+    <message>
+      <source>Check the battery connection and charge; obtain fresh telemetry and run the check again.</source>
+      <translation>核查电池连接及电量，取得有效遥测后重新检查。</translation>
+    </message>
+    <message>
+      <source>Allowed</source>
+      <translation>允许</translation>
+    </message>
+    <message>
+      <source>Not allowed</source>
+      <translation>不允许</translation>
+    </message>
+    <message>
+      <source>Unknown</source>
+      <translation>未知</translation>
+    </message>
+    <message>
+      <source>Arming in the current mode</source>
+      <translation>当前模式下的解锁许可</translation>
+    </message>
+    <message>
+      <source>Takeoff-mode arming checks</source>
+      <translation>起飞模式的解锁检查</translation>
+    </message>
+    <message>
+      <source>Flight mode</source>
+      <translation>飞行模式</translation>
+    </message>
+    <message>
+      <source>A valid PX4 health and arming report is not available for this connection.</source>
+      <translation>当前连接尚无有效的 PX4 健康与解锁检查报告。</translation>
+    </message>
+    <message>
+      <source>The health report cannot be associated with the current flight mode.</source>
+      <translation>无法确认健康报告是否适用于当前飞行模式。</translation>
+    </message>
+    <message>
+      <source>Arming permission for the current mode is unknown.</source>
+      <translation>当前模式下的解锁许可未知。</translation>
+    </message>
+    <message>
+      <source>PX4 does not allow arming in the current mode.</source>
+      <translation>PX4 当前不允许在此模式下解锁。</translation>
+    </message>
+    <message>
+      <source>The takeoff-mode check group or its permission is unknown.</source>
+      <translation>起飞模式的检查分组或许可未知。</translation>
+    </message>
+    <message>
+      <source>PX4 reports that takeoff-mode arming checks have not passed.</source>
+      <translation>PX4 上报起飞模式的解锁检查未通过。</translation>
+    </message>
+    <message>
+      <source>Reported problem</source>
+      <translation>飞控上报的问题</translation>
+    </message>
+    <message>
+      <source>PX4 reports a health error.</source>
+      <translation>PX4 上报健康错误。</translation>
+    </message>
+    <message>
+      <source>PX4 reports a health warning.</source>
+      <translation>PX4 上报健康警告。</translation>
+    </message>
+    <message>
+      <source>PX4 reports warnings or errors without an available detailed message.</source>
+      <translation>PX4 上报警告或错误，但尚无可用的详细说明。</translation>
+    </message>
+    <message>
+      <source>Flight-controller health</source>
+      <translation>飞控健康与解锁检查</translation>
+    </message>
+    <message>
+      <source>A valid report for the current mode, known arming and takeoff permissions, and no reported warnings or errors.</source>
+      <translation>报告有效且适用于当前模式，解锁及起飞模式许可明确，并且没有上报警告或错误。</translation>
+    </message>
+    <message>
+      <source>Review the original PX4 problems and resolve them using the aircraft's normal procedure, then run the check again.</source>
+      <translation>查看 PX4 原始问题，按飞行器正常维护流程处理后重新检查；报告缺失时需确认固件支持并等待完整报告。</translation>
+    </message>
+    <message>
+      <source>Passed</source>
+      <translation>通过</translation>
+    </message>
+    <message>
+      <source>Warning</source>
+      <translation>警告</translation>
+    </message>
+    <message>
+      <source>Blocked</source>
+      <translation>阻塞</translation>
+    </message>
+    <message>
+      <source>Incomplete</source>
+      <translation>未完成</translation>
+    </message>
+    <message>
+      <source>Battery</source>
+      <translation>电池</translation>
+    </message>
+    <message>
+      <source>At least one battery with valid, current telemetry is required.</source>
+      <translation>至少需要一组有效且未过期的电池遥测。</translation>
+    </message>
+    <message>
+      <source>No battery telemetry has been received.</source>
+      <translation>尚未收到电池遥测数据。</translation>
+    </message>
+    <message>
+      <source>Check the battery connection and wait for battery telemetry, then run the check again.</source>
+      <translation>核查电池连接，收到电池遥测后重新检查。</translation>
+    </message>
+  </context>
+  <context>
+    <name>PreflightCheckController</name>
+    <message>
+      <source>The trial threshold changed. Run the check again.</source>
+      <translation>试用电量门槛已修改，请重新检查。</translation>
+    </message>
+    <message>
+      <source>The aircraft changed or disconnected. The previous result is a historical record.</source>
+      <translation>飞行器已切换或断开，之前的结果仅作为历史记录。</translation>
+    </message>
+    <message>
+      <source>The aircraft's flight state or mode changed. Run the check again.</source>
+      <translation>飞行器的飞行状态或模式已变化，请重新检查。</translation>
+    </message>
+    <message>
+      <source>Ready for local battery and health checks.</source>
+      <translation>可以开始本地电池与飞控健康检查。</translation>
+    </message>
+    <message>
+      <source>Connect a disarmed PX4 aircraft to run local checks.</source>
+      <translation>请连接地面上未解锁的 PX4 飞行器，再进行本地检查。</translation>
+    </message>
+    <message>
+      <source>The connection was interrupted. Run a new check after reconnecting.</source>
+      <translation>连接已中断，请在恢复连接后重新检查。</translation>
+    </message>
+    <message>
+      <source>Collecting battery and health evidence (up to 10 seconds)...</source>
+      <translation>正在等待电池与健康报告数据，最长等待 10 秒…</translation>
+    </message>
+    <message>
+      <source>The local check was cancelled. No new report was created.</source>
+      <translation>本次本地检查已取消，未生成新报告。</translation>
+    </message>
+    <message>
+      <source>The aircraft state or evidence validity changed. The saved values are historical; run the check again.</source>
+      <translation>飞行器状态或数据有效性已变化，所列数值为历史记录，请重新检查。</translation>
+    </message>
+    <message>
+      <source>Collection timed out. Missing evidence is listed as incomplete.</source>
+      <translation>等待数据超时，缺少依据的项目已列为未完成。</translation>
+    </message>
+    <message>
+      <source>Local checks finished. The report contains values observed at the check time.</source>
+      <translation>本地检查已完成，报告中的数值为检查时的观测值。</translation>
+    </message>
+  </context>
+  <context>
+    <name>AIPreflightPanel</name>
+    <message>
+      <source>Received: %1; age at check: %2 ms</source>
+      <translation>接收时间：%1；检查时数据年龄：%2 毫秒</translation>
+    </message>
+    <message>
+      <source>Event report decoded: %1; retained until invalidated.</source>
+      <translation>事件报告解析时间：%1；有效性按事件更新及连接状态判断。</translation>
+    </message>
+    <message>
+      <source>Reception time unknown</source>
+      <translation>实际接收时间未知</translation>
+    </message>
+    <message>
+      <source>Local preflight checks</source>
+      <translation>本地飞前检查</translation>
+    </message>
+    <message>
+      <source>Check again</source>
+      <translation>重新检查</translation>
+    </message>
+    <message>
+      <source>Start check</source>
+      <translation>开始检查</translation>
+    </message>
+    <message>
+      <source>Cancel check</source>
+      <translation>取消检查</translation>
+    </message>
+    <message>
+      <source>Trial minimum charge (%)</source>
+      <translation>试用最低电量（%）</translation>
+    </message>
+    <message>
+      <source>Trial profile: battery and flight-controller health only. Other preflight and manual checks remain required. Pack voltage is checked for valid data; no voltage threshold is configured.</source>
+      <translation>试用规则仅覆盖电池和飞控健康两项，其他飞前项目及人工检查仍需完成。整包电压仅核查数据有效性，尚未配置电压门槛。</translation>
+    </message>
+    <message>
+      <source>%1 — passed %2, warnings %3, blocked %4, incomplete %5</source>
+      <translation>%1：通过 %2 项，警告 %3 项，阻塞 %4 项，未完成 %5 项</translation>
+    </message>
+    <message>
+      <source>Hide results</source>
+      <translation>收起结果</translation>
+    </message>
+    <message>
+      <source>View results</source>
+      <translation>查看结果</translation>
+    </message>
+    <message>
+      <source>Historical record: run a new check to assess the current state.</source>
+      <translation>历史记录：请重新检查以评估当前状态。</translation>
+    </message>
+    <message>
+      <source>Aircraft %1 | checked %2 | profile %3 v%4 | minimum charge %5%</source>
+      <translation>飞行器 %1 | 检查时间 %2 | 规则 %3 v%4 | 最低电量 %5%</translation>
+    </message>
+    <message>
+      <source>Hide evidence</source>
+      <translation>收起依据</translation>
+    </message>
+    <message>
+      <source>Evidence</source>
+      <translation>查看依据</translation>
+    </message>
+    <message>
+      <source>Next: %1</source>
+      <translation>下一步：%1</translation>
+    </message>
+    <message>
+      <source>Criteria: %1</source>
+      <translation>检查标准：%1</translation>
+    </message>
+  </context>
 </TS>
