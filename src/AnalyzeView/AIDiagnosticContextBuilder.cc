@@ -271,6 +271,7 @@ QJsonObject AIDiagnosticContextBuilder::_factToJson(const Fact *fact)
     object.insert(QStringLiteral("rawValueString"), fact->rawValueString());
     object.insert(QStringLiteral("rawValueStringFullPrecision"), fact->rawValueStringFullPrecision());
     object.insert(QStringLiteral("units"), fact->cookedUnits());
+    object.insert(QStringLiteral("rawUnits"), fact->rawUnits());
     object.insert(QStringLiteral("type"), static_cast<int>(fact->type()));
     object.insert(QStringLiteral("shortDescription"), fact->shortDescription());
     object.insert(QStringLiteral("longDescription"), fact->longDescription());

@@ -31,6 +31,7 @@ private slots:
     void _factGroupAvailability_test();
     void _factGroupFreshness_test();
     void _partialTelemetryDoesNotRefreshFields_test();
+    void _parameterReadStates_test();
     void _px4ProviderBoundaryAndPolicy_test();
     void _vehicleSwitchAndStaleEventIsolation_test();
     void _externalVisionInputPresentButNotConfigured_test();

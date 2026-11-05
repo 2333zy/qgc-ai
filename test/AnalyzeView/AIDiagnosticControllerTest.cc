@@ -14,6 +14,7 @@
 #include "AIProviderPreset.h"
 #include "PX4DiagnosticEvidence.h"
 #include "PX4DiagnosticProvider.h"
+#include "ParameterManager.h"
 #include "QGCMAVLink.h"
 #include "SettingsManager.h"
 #include "Vehicle.h"
@@ -209,6 +210,40 @@ void AIDiagnosticControllerTest::_partialTelemetryDoesNotRefreshFields_test()
     const QJsonObject data = AIDiagnosticContextBuilder::factGroupToJson(gps, 1);
     const QJsonObject lock = data.value(QStringLiteral("facts")).toObject().value(QStringLiteral("lock")).toObject();
     QCOMPARE(lock.value(QStringLiteral("freshness")).toObject().value(QStringLiteral("state")).toString(), QStringLiteral("stale"));
+}
+
+void AIDiagnosticControllerTest::_parameterReadStates_test()
+{
+    AIDiagnosticController controller;
+    Vehicle vehicle(MAV_AUTOPILOT_PX4, MAV_TYPE_QUADROTOR);
+    controller._bindRequestVehicle(&vehicle);
+    ParameterManager *parameters = vehicle.parameterManager();
+    QVERIFY(parameters->parametersReady());
+    const QStringList names = parameters->parameterNames(vehicle.defaultComponentId());
+    QVERIFY(!names.isEmpty());
+    const QString name = names.first();
+    QJsonObject result = _immediateToolResult(controller, QStringLiteral("get_parameter"),
+        QJsonObject{{QStringLiteral("param_name"), name.toLower()}});
+    QCOMPARE(result.value(QStringLiteral("status")).toString(), QStringLiteral("ok"));
+    const QJsonObject data = result.value(QStringLiteral("data")).toObject();
+    QCOMPARE(data.value(QStringLiteral("componentId")).toInt(), vehicle.defaultComponentId());
+    QCOMPARE(data.value(QStringLiteral("rawValue")), QJsonValue::fromVariant(parameters->getParameter(vehicle.defaultComponentId(), name)->rawValue()));
+    QVERIFY(data.contains(QStringLiteral("rawUnits")));
+    QCOMPARE(data.value(QStringLiteral("freshness")).toObject().value(QStringLiteral("state")).toString(), QStringLiteral("unknown"));
+    QVERIFY(!parameters->pendingWrites());
+    result = _immediateToolResult(controller, QStringLiteral("get_parameter"),
+        QJsonObject{{QStringLiteral("param_name"), QStringLiteral("MISSING_AI_PARAM")}});
+    QCOMPARE(result.value(QStringLiteral("status")).toString(), QStringLiteral("unavailable"));
+    QVERIFY(!result.value(QStringLiteral("data")).toObject().contains(QStringLiteral("rawValue")));
+    result = _immediateToolResult(controller, QStringLiteral("get_parameter"),
+        QJsonObject{{QStringLiteral("param_name"), name}, {QStringLiteral("component_id"), 0}});
+    QCOMPARE(result.value(QStringLiteral("status")).toString(), QStringLiteral("invalid_arguments"));
+    result = _immediateToolResult(controller, QStringLiteral("get_parameter"),
+        QJsonObject{{QStringLiteral("param_name"), QStringLiteral("PARAM; reboot")}});
+    QCOMPARE(result.value(QStringLiteral("status")).toString(), QStringLiteral("invalid_arguments"));
+    result = _immediateToolResult(controller, QStringLiteral("get_parameter"),
+        QJsonObject{{QStringLiteral("param_name"), name}, {QStringLiteral("component_id"), 255}});
+    QCOMPARE(result.value(QStringLiteral("status")).toString(), QStringLiteral("unavailable"));
 }
 
 void AIDiagnosticControllerTest::_assistantPagesLoad_test()

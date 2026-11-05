@@ -736,11 +736,15 @@ QJsonArray AIDiagnosticController::_buildToolDefinitions() const
         { QStringLiteral("properties"), QJsonObject{
             { QStringLiteral("param_name"), QJsonObject{
                 { QStringLiteral("type"), QStringLiteral("string") },
-                { QStringLiteral("description"), QStringLiteral("Exact PX4 parameter id to read, such as COM_ARM_WO_GPS.") }
+                { QStringLiteral("description"), QStringLiteral("Exact PX4 parameter id to read, such as COM_ARM_WO_GPS.") },
+                { QStringLiteral("minLength"), 1 },
+                { QStringLiteral("maxLength"), 32 }
             } },
             { QStringLiteral("component_id"), QJsonObject{
                 { QStringLiteral("type"), QStringLiteral("integer") },
-                { QStringLiteral("description"), QStringLiteral("Optional MAVLink component id. Omit or use -1 for the default parameter component.") }
+                { QStringLiteral("description"), QStringLiteral("Optional MAVLink component id, 1..255. Omit or use -1 for the default parameter component; broadcast 0 is not allowed.") },
+                { QStringLiteral("minimum"), -1 },
+                { QStringLiteral("maximum"), 255 }
             } }
         } },
         { QStringLiteral("required"), QJsonArray{ QStringLiteral("param_name") } },
@@ -859,7 +863,7 @@ QJsonArray AIDiagnosticController::_buildToolDefinitions() const
             { QStringLiteral("type"), QStringLiteral("function") },
             { QStringLiteral("function"), QJsonObject{
                 { QStringLiteral("name"), QStringLiteral("get_parameter") },
-                { QStringLiteral("description"), QStringLiteral("Read one already-loaded PX4 parameter from QGroundControl's ParameterManager. This never writes parameters.") },
+                { QStringLiteral("description"), QStringLiteral("Read a cached PX4 parameter without sending or writing anything. Returns actual component/name, raw and display units, and load/write state. Missing parameters return unavailable, not a default zero. Cached values do not establish current firmware state; query_px4_param can obtain a restricted on-vehicle read when necessary.") },
                 { QStringLiteral("parameters"), parameterReadParameters }
             } }
         },
@@ -1479,26 +1483,52 @@ QJsonObject AIDiagnosticController::_executeImmediateToolCommand(const PendingCo
         return result;
     }
 
-    if (toolCommand.toolName == QStringLiteral("get_parameter") || toolCommand.toolName == QStringLiteral("query_px4_param")) {
+    if (toolCommand.toolName == QStringLiteral("get_parameter")) {
         const QString paramName = toolCommand.arguments.value(QStringLiteral("param_name")).toString().trimmed().toUpper();
-        const int componentId = toolCommand.arguments.contains(QStringLiteral("component_id"))
-            ? toolCommand.arguments.value(QStringLiteral("component_id")).toInt(ParameterManager::defaultComponentId)
-            : ParameterManager::defaultComponentId;
+        const int requestedComponentId = toolCommand.arguments.value(QStringLiteral("component_id")).toInt(ParameterManager::defaultComponentId);
+        const int componentId = requestedComponentId == ParameterManager::defaultComponentId ? vehicle->defaultComponentId() : requestedComponentId;
+        auto resultWithData = [&](const QString &status, const QString &message, const QJsonObject &data) {
+            QJsonObject result = _toolResultObject(toolCommand.toolCallId, toolCommand.toolName, toolCommand.arguments, status, message);
+            result.insert(QStringLiteral("data"), data);
+            return result;
+        };
         if (!_isSafePx4ParameterName(paramName)) {
-            return errorResult(tr("The requested PX4 parameter name is invalid."));
+            return resultWithData(QStringLiteral("invalid_arguments"), tr("The requested PX4 parameter name is invalid."), QJsonObject());
+        }
+        if (componentId < 1 || componentId > 255) {
+            return resultWithData(QStringLiteral("invalid_arguments"), QStringLiteral("component_id must resolve to 1..255; broadcast reads are not supported."), QJsonObject());
         }
         ParameterManager *parameterManager = vehicle->parameterManager();
-        if (!parameterManager || !parameterManager->parametersReady()) {
-            return errorResult(tr("Vehicle parameters are not ready yet."));
+        QJsonObject data{
+            {QStringLiteral("requestedParamName"), paramName},
+            {QStringLiteral("componentId"), componentId},
+            {QStringLiteral("parametersReady"), parameterManager && parameterManager->parametersReady()},
+            {QStringLiteral("source"), QStringLiteral("qgc_parameter_cache")},
+            {QStringLiteral("freshness"), QJsonObject{{QStringLiteral("state"), QStringLiteral("unknown")}}}
+        };
+        if (!parameterManager) {
+            return resultWithData(QStringLiteral("unavailable"), QStringLiteral("ParameterManager is unavailable."), data);
         }
+        QJsonArray componentIds;
+        for (int id : parameterManager->componentIds()) {
+            componentIds.append(id);
+        }
+        data.insert(QStringLiteral("availableComponentIds"), componentIds);
+        data.insert(QStringLiteral("missingParameters"), parameterManager->missingParameters());
+        data.insert(QStringLiteral("pendingWrites"), parameterManager->pendingWrites());
         if (!parameterManager->parameterExists(componentId, paramName)) {
-            QJsonObject data;
-            data.insert(QStringLiteral("paramName"), paramName);
-            data.insert(QStringLiteral("componentId"), componentId);
-            return okResult(tr("The requested parameter is not available in QGroundControl's loaded parameters."), data);
+            return resultWithData(QStringLiteral("unavailable"),
+                QStringLiteral("Parameter is not loaded for this component. Check availableComponentIds or use search_parameters; absence does not establish a firmware value."), data);
         }
 
-        return okResult(tr("PX4 parameter returned from QGroundControl ParameterManager."), _parameterToJson(parameterManager->getParameter(componentId, paramName)));
+        const QJsonObject parameter = _parameterToJson(parameterManager->getParameter(componentId, paramName));
+        for (auto it = parameter.begin(); it != parameter.end(); ++it) {
+            data.insert(it.key(), it.value());
+        }
+        const bool complete = parameterManager->parametersReady() && !parameterManager->missingParameters() && !parameterManager->pendingWrites()
+            && parameter.value(QStringLiteral("valueValid")).toBool();
+        return resultWithData(complete ? QStringLiteral("ok") : QStringLiteral("partial"),
+            QStringLiteral("Cached parameter returned without vehicle I/O. Check load/write state and use rawUnits for rawValue, units for the displayed value."), data);
     }
 
     if (toolCommand.toolName == QStringLiteral("search_parameters")) {
