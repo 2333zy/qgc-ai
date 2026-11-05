@@ -17,7 +17,9 @@
 #include "QGCMAVLink.h"
 #include "SettingsManager.h"
 #include "Vehicle.h"
+#include "VehicleBatteryFactGroup.h"
 
+#include <QtCore/QJsonDocument>
 #include <QtQml/QQmlComponent>
 #include <QtQml/QQmlEngine>
 #include <QtTest/QSignalSpy>
@@ -25,11 +27,105 @@
 
 namespace {
 
+QJsonObject toolCall(const QString &name, const QJsonObject &arguments = QJsonObject(), const QString &id = QStringLiteral("call_1"))
+{
+    return QJsonObject{
+        {QStringLiteral("id"), id},
+        {QStringLiteral("type"), QStringLiteral("function")},
+        {QStringLiteral("function"), QJsonObject{
+            {QStringLiteral("name"), name},
+            {QStringLiteral("arguments"), QString::fromUtf8(QJsonDocument(arguments).toJson(QJsonDocument::Compact))}
+        }}
+    };
+}
+
 QJsonObject externalVision(const QJsonObject &evidence)
 {
     return evidence.value(QStringLiteral("externalVision")).toObject();
 }
 
+}
+
+QJsonObject AIDiagnosticControllerTest::_immediateToolResult(AIDiagnosticController &controller, const QString &name, const QJsonObject &arguments)
+{
+    AIDiagnosticController::PendingConsoleToolCommand command;
+    QJsonObject result;
+    if (!controller._buildAIToolCommand(toolCall(name, arguments), &command, &result)) {
+        return result;
+    }
+    return controller._executeImmediateToolCommand(command);
+}
+
+void AIDiagnosticControllerTest::_toolArgumentValidation_test()
+{
+    AIDiagnosticController controller;
+    AIDiagnosticController::PendingConsoleToolCommand command;
+    QJsonObject result;
+    for (const QString &text : {QStringLiteral("{bad"), QStringLiteral("[]"), QStringLiteral("null"), QString()}) {
+        QJsonObject call = toolCall(QStringLiteral("get_vehicle_status"));
+        QJsonObject function = call.value(QStringLiteral("function")).toObject();
+        function.insert(QStringLiteral("arguments"), text);
+        call.insert(QStringLiteral("function"), function);
+        QVERIFY(!controller._buildAIToolCommand(call, &command, &result));
+        QCOMPARE(result.value(QStringLiteral("status")).toString(), QStringLiteral("invalid_arguments"));
+    }
+    const QList<QJsonObject> invalidArguments{
+        QJsonObject{{QStringLiteral("topic"), 1}},
+        QJsonObject{{QStringLiteral("topic"), QStringLiteral("invented")}},
+        QJsonObject{{QStringLiteral("topic"), QJsonValue::Null}},
+        QJsonObject{{QStringLiteral("command"), QStringLiteral("reboot")}}
+    };
+    for (const QJsonObject &arguments : invalidArguments) {
+        QVERIFY(!controller._buildAIToolCommand(toolCall(QStringLiteral("get_vehicle_status"), arguments), &command, &result));
+        QCOMPARE(result.value(QStringLiteral("status")).toString(), QStringLiteral("invalid_arguments"));
+    }
+    QVERIFY(!controller._buildAIToolCommand(toolCall(QStringLiteral("get_parameter")), &command, &result));
+    QCOMPARE(result.value(QStringLiteral("status")).toString(), QStringLiteral("invalid_arguments"));
+    QVERIFY(!controller._buildAIToolCommand(toolCall(QStringLiteral("execute_shell")), &command, &result));
+    QCOMPARE(result.value(QStringLiteral("status")).toString(), QStringLiteral("rejected"));
+    QVERIFY(controller._buildAIToolCommand(toolCall(QStringLiteral("get_vehicle_status")), &command, &result));
+}
+
+void AIDiagnosticControllerTest::_vehicleStatusUnavailable_test()
+{
+    AIDiagnosticController controller;
+    QJsonObject result = _immediateToolResult(controller, QStringLiteral("get_vehicle_status"));
+    QCOMPARE(result.value(QStringLiteral("status")).toString(), QStringLiteral("unavailable"));
+    QCOMPARE(result.value(QStringLiteral("schemaVersion")).toInt(), 1);
+    QCOMPARE(result.value(QStringLiteral("timestampSemantics")).toString(), QStringLiteral("result_created"));
+    QVERIFY(!result.value(QStringLiteral("data")).toObject().value(QStringLiteral("activeVehicle")).toBool());
+
+    Vehicle vehicle(MAV_AUTOPILOT_ARDUPILOTMEGA, MAV_TYPE_QUADROTOR);
+    controller._bindRequestVehicle(&vehicle);
+    result = _immediateToolResult(controller, QStringLiteral("get_vehicle_status"));
+    QCOMPARE(result.value(QStringLiteral("status")).toString(), QStringLiteral("unsupported"));
+}
+
+void AIDiagnosticControllerTest::_vehicleStatusTopic_test()
+{
+    AIDiagnosticController controller;
+    Vehicle vehicle(MAV_AUTOPILOT_PX4, MAV_TYPE_QUADROTOR);
+    controller._bindRequestVehicle(&vehicle);
+    mavlink_battery_status_t battery{};
+    battery.id = 7;
+    mavlink_message_t message{};
+    mavlink_msg_battery_status_encode(1, MAV_COMP_ID_AUTOPILOT1, &message, &battery);
+    VehicleBatteryFactGroup::handleMessageForFactGroupCreation(&vehicle, message);
+
+    QJsonObject data = _immediateToolResult(controller, QStringLiteral("get_vehicle_status"),
+        QJsonObject{{QStringLiteral("topic"), QStringLiteral("gps")}}).value(QStringLiteral("data")).toObject();
+    const QJsonObject gpsGroups = data.value(QStringLiteral("factGroups")).toObject();
+    QVERIFY(gpsGroups.contains(QStringLiteral("gps")));
+    QVERIFY(!gpsGroups.contains(QStringLiteral("battery7")));
+    QVERIFY(!data.contains(QStringLiteral("batteries")));
+    QVERIFY(data.value(QStringLiteral("availableFactGroups")).toArray().contains(QStringLiteral("battery7")));
+
+    data = _immediateToolResult(controller, QStringLiteral("get_vehicle_status"),
+        QJsonObject{{QStringLiteral("topic"), QStringLiteral("battery")}}).value(QStringLiteral("data")).toObject();
+    const QJsonObject batteryGroups = data.value(QStringLiteral("factGroups")).toObject();
+    QVERIFY(batteryGroups.contains(QStringLiteral("battery7")));
+    QVERIFY(!batteryGroups.contains(QStringLiteral("gps")));
+    QCOMPARE(data.value(QStringLiteral("batteries")).toArray().size(), 1);
 }
 
 void AIDiagnosticControllerTest::_assistantPagesLoad_test()

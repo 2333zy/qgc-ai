@@ -10,6 +10,9 @@
 #pragma once
 
 #include "UnitTest.h"
+#include <QtCore/QJsonObject>
+
+class AIDiagnosticController;
 
 class AIDiagnosticControllerTest : public UnitTest
 {
@@ -22,6 +25,9 @@ private slots:
     void _responseLanguagePolicy_test();
     void _providerPresetAndEndpointNormalization_test();
     void _streamingDeltaAssembly_test();
+    void _toolArgumentValidation_test();
+    void _vehicleStatusTopic_test();
+    void _vehicleStatusUnavailable_test();
     void _px4ProviderBoundaryAndPolicy_test();
     void _vehicleSwitchAndStaleEventIsolation_test();
     void _externalVisionInputPresentButNotConfigured_test();
@@ -29,4 +35,7 @@ private slots:
     void _externalVisionInvalidPayload_test();
     void _externalVisionUnavailableAndUnknown_test();
     void _externalVisionRoutingAndSafety_test();
+
+private:
+    QJsonObject _immediateToolResult(AIDiagnosticController &controller, const QString &name, const QJsonObject &arguments = QJsonObject());
 };

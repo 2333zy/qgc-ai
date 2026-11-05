@@ -83,6 +83,49 @@ QString mavCommandFailureText(Vehicle::MavCmdResultFailureCode_t failureCode)
     return QStringLiteral("UnknownFailure");
 }
 
+// Validate locally even when the model provider does not enforce JSON Schema.
+QString toolArgumentError(const QJsonObject &arguments, const QJsonObject &schema)
+{
+    const QJsonObject properties = schema.value(QStringLiteral("properties")).toObject();
+    for (const QJsonValue &required : schema.value(QStringLiteral("required")).toArray()) {
+        if (!arguments.contains(required.toString())) {
+            return QStringLiteral("Missing required argument: %1.").arg(required.toString());
+        }
+    }
+    for (auto it = arguments.begin(); it != arguments.end(); ++it) {
+        if (!properties.contains(it.key())) {
+            return QStringLiteral("Unknown argument: %1.").arg(it.key());
+        }
+        const QJsonObject property = properties.value(it.key()).toObject();
+        const QJsonValue value = it.value();
+        const QString type = property.value(QStringLiteral("type")).toString();
+        const bool validType = (type == QStringLiteral("string") && value.isString())
+            || (type == QStringLiteral("number") && value.isDouble() && std::isfinite(value.toDouble()))
+            || (type == QStringLiteral("integer") && value.isDouble() && std::isfinite(value.toDouble())
+                && std::floor(value.toDouble()) == value.toDouble());
+        if (!validType) {
+            return QStringLiteral("Argument %1 must be a %2.").arg(it.key(), type);
+        }
+        const QJsonArray allowed = property.value(QStringLiteral("enum")).toArray();
+        if (!allowed.isEmpty() && !allowed.contains(value)) {
+            return QStringLiteral("Argument %1 is outside the allowed values.").arg(it.key());
+        }
+        if (value.isDouble()
+            && ((property.contains(QStringLiteral("minimum")) && value.toDouble() < property.value(QStringLiteral("minimum")).toDouble())
+                || (property.contains(QStringLiteral("maximum")) && value.toDouble() > property.value(QStringLiteral("maximum")).toDouble()))) {
+            return QStringLiteral("Argument %1 is outside the allowed range.").arg(it.key());
+        }
+        if (value.isString()) {
+            const QString text = value.toString().trimmed();
+            if ((property.contains(QStringLiteral("minLength")) && text.size() < property.value(QStringLiteral("minLength")).toInt())
+                || (property.contains(QStringLiteral("maxLength")) && text.size() > property.value(QStringLiteral("maxLength")).toInt())) {
+                return QStringLiteral("Argument %1 has an invalid length.").arg(it.key());
+            }
+        }
+    }
+    return QString();
+}
+
 } // namespace
 
 AIDiagnosticController::AIDiagnosticController(QObject *parent)
@@ -307,6 +350,9 @@ QString AIDiagnosticController::_standardSystemPrompt() const
         "You are the experimental PX4 AI Flight Diagnostics assistant in QGroundControl with a hard local tool registry. "
         "Use only the provided versioned diagnostic context, tool results, and chat history. "
         "Do not invent values. If a value is missing, stale, unavailable, or a tool fails, say so. "
+        "A tool status of ok means the read succeeded, not that the aircraft is healthy or safe to fly. "
+        "Tool timestampUtc is the result creation time, not the reception time of cached telemetry. "
+        "Use per-source freshness metadata when available; otherwise freshness is unknown. "
         "Prioritize QGroundControl telemetry and PX4 health/arming data over generic knowledge. "
         "Clearly distinguish confirmed facts from likely causes. "
         "%1"
@@ -653,6 +699,18 @@ QJsonArray AIDiagnosticController::_buildToolDefinitions() const
         { QStringLiteral("additionalProperties"), false }
     };
 
+    const QJsonObject vehicleStatusParameters{
+        { QStringLiteral("type"), QStringLiteral("object") },
+        { QStringLiteral("properties"), QJsonObject{
+            { QStringLiteral("topic"), QJsonObject{
+                { QStringLiteral("type"), QStringLiteral("string") },
+                { QStringLiteral("description"), QStringLiteral("Optional diagnostic focus. Defaults to all. Select a topic to avoid unrelated telemetry; availableFactGroups lists actual group names, including discovered battery IDs.") },
+                { QStringLiteral("enum"), QJsonArray{QStringLiteral("all"), QStringLiteral("gps"), QStringLiteral("battery"), QStringLiteral("sensors"), QStringLiteral("estimator"), QStringLiteral("link")} }
+            } }
+        } },
+        { QStringLiteral("additionalProperties"), false }
+    };
+
     const QJsonObject factGroupParameters{
         { QStringLiteral("type"), QStringLiteral("object") },
         { QStringLiteral("properties"), QJsonObject{
@@ -777,8 +835,8 @@ QJsonArray AIDiagnosticController::_buildToolDefinitions() const
             { QStringLiteral("type"), QStringLiteral("function") },
             { QStringLiteral("function"), QJsonObject{
                 { QStringLiteral("name"), QStringLiteral("get_vehicle_status") },
-                { QStringLiteral("description"), QStringLiteral("Return the current active vehicle status snapshot from QGroundControl telemetry and FactGroups.") },
-                { QStringLiteral("parameters"), emptyParameters }
+                { QStringLiteral("description"), QStringLiteral("Read cached QGroundControl vehicle evidence, optionally focused on gps, battery, sensors, estimator or link. Discovers actual FactGroup names. Snapshot time does not establish telemetry freshness; ok does not mean flight readiness.") },
+                { QStringLiteral("parameters"), vehicleStatusParameters }
             } }
         },
         QJsonObject{
@@ -1143,6 +1201,32 @@ bool AIDiagnosticController::_buildAIToolCommand(const QJsonObject &toolCall, Pe
         return reject(tr("The AI tool request was malformed."));
     }
 
+    if (parseError.error != QJsonParseError::NoError || !argumentsDocument.isObject()) {
+        if (immediateResult) {
+            *immediateResult = _toolResultObject(toolCallId, toolName, arguments, QStringLiteral("invalid_arguments"),
+                                               QStringLiteral("Tool arguments must be a valid JSON object."));
+        }
+        return false;
+    }
+    QJsonObject parameterSchema;
+    for (const QJsonValue &definition : _buildToolDefinitions()) {
+        const QJsonObject function = definition.toObject().value(QStringLiteral("function")).toObject();
+        if (function.value(QStringLiteral("name")).toString() == toolName) {
+            parameterSchema = function.value(QStringLiteral("parameters")).toObject();
+            break;
+        }
+    }
+    if (parameterSchema.isEmpty()) {
+        return reject(tr("The requested AI tool is not supported."));
+    }
+    const QString argumentError = toolArgumentError(arguments, parameterSchema);
+    if (!argumentError.isEmpty()) {
+        if (immediateResult) {
+            *immediateResult = _toolResultObject(toolCallId, toolName, arguments, QStringLiteral("invalid_arguments"), argumentError);
+        }
+        return false;
+    }
+
     Vehicle *vehicle = _requestVehicle.data();
 
     PendingConsoleToolCommand builtCommand;
@@ -1285,7 +1369,46 @@ QJsonObject AIDiagnosticController::_executeImmediateToolCommand(const PendingCo
     };
 
     if (toolCommand.toolName == QStringLiteral("get_vehicle_status")) {
-        return okResult(tr("Current QGroundControl active vehicle status snapshot."), _buildVehicleSnapshot(vehicle));
+        QJsonObject data = _buildVehicleSnapshot(vehicle);
+        const QString topic = toolCommand.arguments.value(QStringLiteral("topic")).toString(QStringLiteral("all"));
+        data.insert(QStringLiteral("topic"), topic);
+        data.insert(QStringLiteral("availableFactGroups"), vehicle
+            ? QJsonArray::fromStringList(QStringList{QStringLiteral("vehicle")} + vehicle->factGroupNames()) : QJsonArray());
+        if (topic != QStringLiteral("all")) {
+            const QJsonObject groups = data.value(QStringLiteral("factGroups")).toObject();
+            QJsonObject selected;
+            for (auto it = groups.begin(); it != groups.end(); ++it) {
+                const QString name = it.key().toLower();
+                if ((topic == QStringLiteral("gps") && (name.startsWith(QStringLiteral("gps")) || name.contains(QStringLiteral("position")) || name.contains(QStringLiteral("estimator"))))
+                    || (topic == QStringLiteral("battery") && name.startsWith(QStringLiteral("battery")))
+                    || (topic == QStringLiteral("sensors") && (name.contains(QStringLiteral("vibration")) || name.contains(QStringLiteral("imu")) || name.contains(QStringLiteral("distance"))))
+                    || (topic == QStringLiteral("estimator") && (name.contains(QStringLiteral("estimator")) || name.contains(QStringLiteral("position"))))) {
+                    selected.insert(it.key(), it.value());
+                }
+            }
+            data.insert(QStringLiteral("factGroups"), selected);
+            if (topic != QStringLiteral("battery")) {
+                data.remove(QStringLiteral("batteries"));
+            }
+            // External vision evidence is relevant to estimator diagnostics only.
+            if (topic != QStringLiteral("estimator")) {
+                data.remove(QStringLiteral("px4DiagnosticEvidence"));
+            }
+        }
+        QString status = QStringLiteral("ok");
+        if (!vehicle) {
+            status = QStringLiteral("unavailable");
+        } else if (!vehicle->px4Firmware()) {
+            status = QStringLiteral("unsupported");
+        } else if (vehicle->messagesReceived() == 0) {
+            status = QStringLiteral("unavailable");
+        } else if (vehicle->vehicleLinkManager()->communicationLost()) {
+            status = QStringLiteral("stale");
+        }
+        QJsonObject result = _toolResultObject(toolCommand.toolCallId, toolCommand.toolName, toolCommand.arguments, status,
+            QStringLiteral("Cached QGroundControl observations. Check availability and freshness of each evidence source before drawing conclusions."));
+        result.insert(QStringLiteral("data"), data);
+        return result;
     }
 
     if (!vehicle) {
@@ -1479,8 +1602,10 @@ void AIDiagnosticController::_clearPendingApproval()
 QJsonObject AIDiagnosticController::_toolResultObject(const QString &toolCallId, const QString &toolName, const QJsonObject &arguments, const QString &status, const QString &message, const QString &command, const QString &output, bool outputTruncated) const
 {
     QJsonObject result{
+        { QStringLiteral("schemaVersion"), 1 },
         { QStringLiteral("source"), QStringLiteral("QGroundControl AI vehicle tool registry") },
         { QStringLiteral("timestampUtc"), QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs) },
+        { QStringLiteral("timestampSemantics"), QStringLiteral("result_created") },
         { QStringLiteral("toolCallId"), toolCallId },
         { QStringLiteral("tool"), toolName },
         { QStringLiteral("arguments"), arguments },
