@@ -178,8 +178,32 @@ QString FactGroup::_camelCase(const QString &text)
     return (text[0].toLower() + text.right(text.length() - 1));
 }
 
-void FactGroup::_setTelemetryAvailable (bool telemetryAvailable)
+QDateTime FactGroup::telemetryReceivedAt(const QString &factName) const
 {
+    return _telemetryReceipts.value(factName).receivedAt;
+}
+
+qint64 FactGroup::telemetryAgeMsecs(const QString &factName) const
+{
+    const auto it = _telemetryReceipts.constFind(factName);
+    return it != _telemetryReceipts.constEnd() && it->age.isValid() ? it->age.elapsed() : -1;
+}
+
+void FactGroup::_setTelemetryAvailable(bool telemetryAvailable, const QStringList &updatedFacts)
+{
+    if (telemetryAvailable) {
+        TelemetryReceipt receipt;
+        receipt.receivedAt = QDateTime::currentDateTimeUtc();
+        receipt.age.start();
+        _telemetryReceipts.insert(QString(), receipt);
+        for (const QString &name : updatedFacts) {
+            if (_nameToFactMap.contains(name)) {
+                _telemetryReceipts.insert(name, receipt);
+            }
+        }
+    } else {
+        _telemetryReceipts.clear();
+    }
     if (telemetryAvailable != _telemetryAvailable) {
         _telemetryAvailable = telemetryAvailable;
         emit telemetryAvailableChanged(_telemetryAvailable);

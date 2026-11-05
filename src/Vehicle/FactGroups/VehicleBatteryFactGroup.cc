@@ -67,7 +67,7 @@ void VehicleBatteryFactGroup::_handleHighLatency(Vehicle *vehicle, const mavlink
     VehicleBatteryFactGroup *const group = _findOrAddBatteryGroupById(vehicle, 0);
     group->percentRemaining()->setRawValue((highLatency.battery_remaining == UINT8_MAX) ? qQNaN() : highLatency.battery_remaining);
 
-    group->_setTelemetryAvailable(true);
+    group->_setTelemetryAvailable(true, {QStringLiteral("percentRemaining")});
 }
 
 void VehicleBatteryFactGroup::_handleHighLatency2(Vehicle *vehicle, const mavlink_message_t &message)
@@ -78,7 +78,7 @@ void VehicleBatteryFactGroup::_handleHighLatency2(Vehicle *vehicle, const mavlin
     VehicleBatteryFactGroup *const group = _findOrAddBatteryGroupById(vehicle, 0);
     group->percentRemaining()->setRawValue((highLatency2.battery == -1) ? qQNaN() : highLatency2.battery);
 
-    group->_setTelemetryAvailable(true);
+    group->_setTelemetryAvailable(true, {QStringLiteral("percentRemaining")});
 }
 
 void VehicleBatteryFactGroup::_handleBatteryStatus(Vehicle *vehicle, const mavlink_message_t &message)
@@ -120,7 +120,7 @@ void VehicleBatteryFactGroup::_handleBatteryStatus(Vehicle *vehicle, const mavli
     group->chargeState()->setRawValue(batteryStatus.charge_state);
     group->instantPower()->setRawValue(totalVoltage * group->current()->rawValue().toDouble());
 
-    group->_setTelemetryAvailable(true);
+    group->_setTelemetryAvailable(true, group->factNames());
 }
 
 void VehicleBatteryFactGroup::handleMessageForFactGroupCreation(Vehicle *vehicle, const mavlink_message_t &message)

@@ -716,7 +716,15 @@ QJsonArray AIDiagnosticController::_buildToolDefinitions() const
         { QStringLiteral("properties"), QJsonObject{
             { QStringLiteral("group_name"), QJsonObject{
                 { QStringLiteral("type"), QStringLiteral("string") },
-                { QStringLiteral("description"), QStringLiteral("FactGroup name to return, for example vehicle, gps, battery0, localPosition, estimatorStatus, distanceSensors, escStatus.") }
+                { QStringLiteral("description"), QStringLiteral("Actual FactGroup name from get_vehicle_status.availableFactGroups, e.g. gps, localPosition, estimatorStatus. Battery group names use discovered IDs; do not assume battery0 exists.") },
+                { QStringLiteral("minLength"), 1 },
+                { QStringLiteral("maxLength"), 64 }
+            } },
+            { QStringLiteral("max_age_ms"), QJsonObject{
+                { QStringLiteral("type"), QStringLiteral("integer") },
+                { QStringLiteral("minimum"), 1 },
+                { QStringLiteral("maximum"), 60000 },
+                { QStringLiteral("description"), QStringLiteral("Optional freshness budget in milliseconds, default 5000. This is a cache-age policy, not an aircraft safety threshold.") }
             } }
         } },
         { QStringLiteral("required"), QJsonArray{ QStringLiteral("group_name") } },
@@ -843,7 +851,7 @@ QJsonArray AIDiagnosticController::_buildToolDefinitions() const
             { QStringLiteral("type"), QStringLiteral("function") },
             { QStringLiteral("function"), QJsonObject{
                 { QStringLiteral("name"), QStringLiteral("get_fact_group") },
-                { QStringLiteral("description"), QStringLiteral("Return one QGroundControl FactGroup by name. Use this for structured telemetry such as gps, battery0, localPosition, estimatorStatus, or distanceSensors.") },
+                { QStringLiteral("description"), QStringLiteral("Read one cached telemetry group with units and per-field reception age. Missing, stale, invalid and unknown evidence are explicit. Group freshness never establishes freshness of every field. A no-fix GPS reading alone does not prove broken hardware.") },
                 { QStringLiteral("parameters"), factGroupParameters }
             } }
         },
@@ -1412,35 +1420,63 @@ QJsonObject AIDiagnosticController::_executeImmediateToolCommand(const PendingCo
     }
 
     if (!vehicle) {
-        return errorResult(tr("No active vehicle is connected."));
+        return _toolResultObject(toolCommand.toolCallId, toolCommand.toolName, toolCommand.arguments, QStringLiteral("unavailable"), tr("No active vehicle is connected."));
     }
     if (vehicle->firmwareType() != MAV_AUTOPILOT_PX4) {
-        return errorResult(tr("The AI vehicle information tools currently support PX4 vehicles only."));
+        return _toolResultObject(toolCommand.toolCallId, toolCommand.toolName, toolCommand.arguments, QStringLiteral("unsupported"), tr("The AI vehicle information tools currently support PX4 vehicles only."));
     }
 
     if (toolCommand.toolName == QStringLiteral("get_fact_group")) {
-        const QString groupName = toolCommand.arguments.value(QStringLiteral("group_name")).toString().trimmed();
+        QString groupName = toolCommand.arguments.value(QStringLiteral("group_name")).toString().trimmed();
         if (groupName.isEmpty()) {
             return errorResult(tr("The requested FactGroup name is empty."));
         }
 
         const FactGroup *factGroup = nullptr;
-        if (groupName == QStringLiteral("vehicle")) {
+        if (groupName.compare(QStringLiteral("vehicle"), Qt::CaseInsensitive) == 0) {
+            groupName = QStringLiteral("vehicle");
             factGroup = vehicle;
         } else {
-            factGroup = vehicle->getFactGroup(groupName);
+            for (const QString &available : vehicle->factGroupNames()) {
+                if (available.compare(groupName, Qt::CaseInsensitive) == 0) {
+                    groupName = available;
+                    factGroup = vehicle->getFactGroup(available);
+                    break;
+                }
+            }
         }
 
         if (!factGroup) {
             QJsonObject data;
             data.insert(QStringLiteral("requestedGroup"), groupName);
             data.insert(QStringLiteral("availableGroups"), QJsonArray::fromStringList(QStringList{ QStringLiteral("vehicle") } + vehicle->factGroupNames()));
-            return okResult(tr("The requested FactGroup is not available on the active vehicle."), data);
+            QJsonObject result = _toolResultObject(toolCommand.toolCallId, toolCommand.toolName, toolCommand.arguments, QStringLiteral("unavailable"),
+                QStringLiteral("Requested FactGroup is missing. Use availableGroups to choose an existing source."));
+            result.insert(QStringLiteral("data"), data);
+            return result;
         }
 
-        QJsonObject data = _factGroupToJson(factGroup);
+        const int maxAge = toolCommand.arguments.value(QStringLiteral("max_age_ms")).toInt(5000);
+        QJsonObject data = AIDiagnosticContextBuilder::factGroupToJson(factGroup, maxAge);
         data.insert(QStringLiteral("groupName"), groupName);
-        return okResult(tr("QGroundControl FactGroup returned."), data);
+        const QString groupState = data.value(QStringLiteral("freshness")).toObject().value(QStringLiteral("state")).toString();
+        QString status = groupState == QStringLiteral("missing") ? QStringLiteral("unavailable")
+            : groupState == QStringLiteral("stale") || vehicle->vehicleLinkManager()->communicationLost() ? QStringLiteral("stale")
+            : groupState == QStringLiteral("unknown") ? QStringLiteral("partial") : QStringLiteral("ok");
+        const QJsonObject facts = data.value(QStringLiteral("facts")).toObject();
+        for (const QJsonValue &factValue : facts) {
+            const QJsonObject fact = factValue.toObject();
+            const QString state = fact.value(QStringLiteral("freshness")).toObject().value(QStringLiteral("state")).toString();
+            if (state == QStringLiteral("stale") && status != QStringLiteral("unavailable")) {
+                status = QStringLiteral("stale");
+            } else if (status == QStringLiteral("ok") && (state != QStringLiteral("fresh") || !fact.value(QStringLiteral("valueValid")).toBool())) {
+                status = QStringLiteral("partial");
+            }
+        }
+        QJsonObject result = _toolResultObject(toolCommand.toolCallId, toolCommand.toolName, toolCommand.arguments, status,
+            QStringLiteral("Cached telemetry with per-field freshness. Missing or invalid values cannot be treated as zero; unknown age cannot establish current condition."));
+        result.insert(QStringLiteral("data"), data);
+        return result;
     }
 
     if (toolCommand.toolName == QStringLiteral("get_parameter") || toolCommand.toolName == QStringLiteral("query_px4_param")) {

@@ -10,6 +10,8 @@
 #pragma once
 
 #include <QtCore/QLoggingCategory>
+#include <QtCore/QDateTime>
+#include <QtCore/QElapsedTimer>
 #include <QtCore/QJsonArray>
 #include <QtCore/QMap>
 #include <QtCore/QStringList>
@@ -52,6 +54,10 @@ public:
     QStringList factNames() const { return _factNames; }
     QStringList factGroupNames() const { return _nameToFactGroupMap.keys(); }
     bool telemetryAvailable() const { return _telemetryAvailable; }
+    // Empty factName describes the group. An invalid time means reception is
+    // unknown; group reception must not refresh fields absent from a message.
+    QDateTime telemetryReceivedAt(const QString &factName = QString()) const;
+    qint64 telemetryAgeMsecs(const QString &factName = QString()) const;
     const QMap<QString, FactGroup*> &factGroups() const { return _nameToFactGroupMap; }
 
     /// Allows a FactGroup to parse incoming messages and fill in values
@@ -71,7 +77,7 @@ protected:
     void _addFactGroup(FactGroup *factGroup, const QString &name);
     void _addFactGroup(FactGroup *factGroup) { _addFactGroup(factGroup, factGroup->objectName()); }
     void _loadFromJsonArray(const QJsonArray &jsonArray);
-    void _setTelemetryAvailable(bool telemetryAvailable);
+    void _setTelemetryAvailable(bool telemetryAvailable, const QStringList &updatedFacts = QStringList());
 
     const int _updateRateMSecs = 0;   ///< Update rate for Fact::valueChanged signals, 0: immediate update
 
@@ -87,4 +93,9 @@ private:
     QTimer _updateTimer;
     const bool _ignoreCamelCase = false;
     bool _telemetryAvailable = false;
+    struct TelemetryReceipt {
+        QDateTime receivedAt;
+        QElapsedTimer age;
+    };
+    QMap<QString, TelemetryReceipt> _telemetryReceipts;
 };

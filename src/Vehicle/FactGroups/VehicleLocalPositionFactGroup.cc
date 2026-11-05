@@ -47,5 +47,5 @@ void VehicleLocalPositionFactGroup::handleMessage(Vehicle *vehicle, const mavlin
     vy()->setRawValue(localPosition.vy);
     vz()->setRawValue(localPosition.vz);
 
-    _setTelemetryAvailable(true);
+    _setTelemetryAvailable(true, factNames());
 }

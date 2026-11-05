@@ -218,7 +218,21 @@ QJsonObject AIDiagnosticContextBuilder::buildLinkStatus(Vehicle *vehicle)
     return object;
 }
 
-QJsonObject AIDiagnosticContextBuilder::factGroupToJson(const FactGroup *factGroup)
+QJsonObject AIDiagnosticContextBuilder::_telemetryFreshness(const FactGroup *factGroup, const QString &factName, qint64 maxAgeMsecs)
+{
+    const qint64 age = factGroup->telemetryAgeMsecs(factName);
+    const QString state = !factGroup->telemetryAvailable() ? QStringLiteral("missing")
+        : age < 0 ? QStringLiteral("unknown")
+        : age > maxAgeMsecs ? QStringLiteral("stale") : QStringLiteral("fresh");
+    return QJsonObject{
+        {QStringLiteral("state"), state},
+        {QStringLiteral("receivedAtUtc"), age < 0 ? QJsonValue(QJsonValue::Null) : QJsonValue(factGroup->telemetryReceivedAt(factName).toString(Qt::ISODateWithMs))},
+        {QStringLiteral("ageMs"), age < 0 ? QJsonValue(QJsonValue::Null) : QJsonValue(age)},
+        {QStringLiteral("staleAfterMs"), maxAgeMsecs}
+    };
+}
+
+QJsonObject AIDiagnosticContextBuilder::factGroupToJson(const FactGroup *factGroup, qint64 maxAgeMsecs)
 {
     QJsonObject object;
     if (!factGroup) {
@@ -228,9 +242,12 @@ QJsonObject AIDiagnosticContextBuilder::factGroupToJson(const FactGroup *factGro
 
     object.insert(QStringLiteral("available"), true);
     object.insert(QStringLiteral("telemetryAvailable"), factGroup->telemetryAvailable());
+    object.insert(QStringLiteral("freshness"), _telemetryFreshness(factGroup, QString(), maxAgeMsecs));
     QJsonObject facts;
     for (const QString &factName : factGroup->factNames()) {
-        facts.insert(factName, _factToJson(factGroup->getFact(factName)));
+        QJsonObject fact = _factToJson(factGroup->getFact(factName));
+        fact.insert(QStringLiteral("freshness"), _telemetryFreshness(factGroup, factName, maxAgeMsecs));
+        facts.insert(factName, fact);
     }
     object.insert(QStringLiteral("facts"), facts);
     return object;
@@ -249,6 +266,7 @@ QJsonObject AIDiagnosticContextBuilder::_factToJson(const Fact *fact)
     object.insert(QStringLiteral("componentId"), fact->componentId());
     object.insert(QStringLiteral("value"), _variantToJson(fact->cookedValue()));
     object.insert(QStringLiteral("rawValue"), _variantToJson(fact->rawValue()));
+    object.insert(QStringLiteral("valueValid"), !_variantToJson(fact->rawValue()).isNull());
     object.insert(QStringLiteral("valueString"), fact->cookedValueString());
     object.insert(QStringLiteral("rawValueString"), fact->rawValueString());
     object.insert(QStringLiteral("rawValueStringFullPrecision"), fact->rawValueStringFullPrecision());

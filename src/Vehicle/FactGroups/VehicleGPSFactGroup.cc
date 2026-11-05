@@ -66,7 +66,7 @@ void VehicleGPSFactGroup::_handleGpsRawInt(const mavlink_message_t &message)
     courseOverGround()->setRawValue((gpsRawInt.cog == UINT16_MAX) ? qQNaN() : (gpsRawInt.cog / 100.0));
     lock()->setRawValue(gpsRawInt.fix_type);
 
-    _setTelemetryAvailable(true);
+    _setTelemetryAvailable(true, factNames());
 }
 
 void VehicleGPSFactGroup::_handleHighLatency(const mavlink_message_t &message)
@@ -79,7 +79,7 @@ void VehicleGPSFactGroup::_handleHighLatency(const mavlink_message_t &message)
     mgrs()->setRawValue(QGCGeo::convertGeoToMGRS(QGeoCoordinate(highLatency.latitude * 1e-7, highLatency.longitude * 1e-7, highLatency.altitude_amsl)));
     count()->setRawValue(0);
 
-    _setTelemetryAvailable(true);
+    _setTelemetryAvailable(true, {QStringLiteral("lat"), QStringLiteral("lon"), QStringLiteral("mgrs"), QStringLiteral("count")});
 }
 
 void VehicleGPSFactGroup::_handleHighLatency2(const mavlink_message_t &message)
@@ -94,5 +94,5 @@ void VehicleGPSFactGroup::_handleHighLatency2(const mavlink_message_t &message)
     hdop()->setRawValue((highLatency2.eph == UINT8_MAX) ? qQNaN() : (highLatency2.eph / 10.0));
     vdop()->setRawValue((highLatency2.epv == UINT8_MAX) ? qQNaN() : (highLatency2.epv / 10.0));
 
-    _setTelemetryAvailable(true);
+    _setTelemetryAvailable(true, {QStringLiteral("lat"), QStringLiteral("lon"), QStringLiteral("mgrs"), QStringLiteral("count"), QStringLiteral("hdop"), QStringLiteral("vdop")});
 }

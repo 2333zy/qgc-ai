@@ -32,12 +32,13 @@ public:
     static QJsonObject buildVehicleSnapshot(Vehicle *vehicle, const QJsonObject &px4DiagnosticEvidence);
     static QJsonObject buildHealthAndArmingCheckReport(Vehicle *vehicle);
     static QJsonObject buildLinkStatus(Vehicle *vehicle);
-    static QJsonObject factGroupToJson(const FactGroup *factGroup);
+    static QJsonObject factGroupToJson(const FactGroup *factGroup, qint64 maxAgeMsecs = 5000);
     static QJsonObject parameterToJson(const Fact *fact);
 
 private:
     static QJsonObject _coordinateToJson(const QGeoCoordinate &coordinate);
     static QJsonObject _buildSysStatusSensorInfo(Vehicle *vehicle);
     static QJsonObject _factToJson(const Fact *fact);
+    static QJsonObject _telemetryFreshness(const FactGroup *factGroup, const QString &factName, qint64 maxAgeMsecs);
     static QJsonValue _variantToJson(const QVariant &value);
 };

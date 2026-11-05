@@ -43,5 +43,5 @@ void VehicleVibrationFactGroup::handleMessage(Vehicle *vehicle, const mavlink_me
     clipCount2()->setRawValue(vibration.clipping_1);
     clipCount3()->setRawValue(vibration.clipping_2);
 
-    _setTelemetryAvailable(true);
+    _setTelemetryAvailable(true, factNames());
 }

@@ -67,5 +67,5 @@ void VehicleEstimatorStatusFactGroup::handleMessage(Vehicle *vehicle, const mavl
     horizPosAccuracy()->setRawValue(estimatorStatus.pos_horiz_accuracy);
     vertPosAccuracy()->setRawValue(estimatorStatus.pos_vert_accuracy);
 
-    _setTelemetryAvailable(true);
+    _setTelemetryAvailable(true, factNames());
 }

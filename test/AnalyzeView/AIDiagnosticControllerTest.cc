@@ -128,6 +128,89 @@ void AIDiagnosticControllerTest::_vehicleStatusTopic_test()
     QCOMPARE(data.value(QStringLiteral("batteries")).toArray().size(), 1);
 }
 
+void AIDiagnosticControllerTest::_factGroupAvailability_test()
+{
+    AIDiagnosticController controller;
+    Vehicle vehicle(MAV_AUTOPILOT_PX4, MAV_TYPE_QUADROTOR);
+    controller._bindRequestVehicle(&vehicle);
+    QJsonObject result = _immediateToolResult(controller, QStringLiteral("get_fact_group"),
+        QJsonObject{{QStringLiteral("group_name"), QStringLiteral("battery99")}});
+    QCOMPARE(result.value(QStringLiteral("status")).toString(), QStringLiteral("unavailable"));
+    QVERIFY(result.value(QStringLiteral("data")).toObject().value(QStringLiteral("availableGroups")).toArray().contains(QStringLiteral("gps")));
+    result = _immediateToolResult(controller, QStringLiteral("get_fact_group"),
+        QJsonObject{{QStringLiteral("group_name"), QStringLiteral("GPS")}});
+    QCOMPARE(result.value(QStringLiteral("status")).toString(), QStringLiteral("unavailable"));
+    const QJsonObject data = result.value(QStringLiteral("data")).toObject();
+    QCOMPARE(data.value(QStringLiteral("groupName")).toString(), QStringLiteral("gps"));
+    const QJsonObject lock = data.value(QStringLiteral("facts")).toObject().value(QStringLiteral("lock")).toObject();
+    QCOMPARE(lock.value(QStringLiteral("freshness")).toObject().value(QStringLiteral("state")).toString(), QStringLiteral("missing"));
+    for (const QJsonValue &age : {QJsonValue(0), QJsonValue(60001), QJsonValue(1.5), QJsonValue(QStringLiteral("5000"))}) {
+        result = _immediateToolResult(controller, QStringLiteral("get_fact_group"),
+            QJsonObject{{QStringLiteral("group_name"), QStringLiteral("gps")}, {QStringLiteral("max_age_ms"), age}});
+        QCOMPARE(result.value(QStringLiteral("status")).toString(), QStringLiteral("invalid_arguments"));
+    }
+}
+
+void AIDiagnosticControllerTest::_factGroupFreshness_test()
+{
+    AIDiagnosticController controller;
+    Vehicle vehicle(MAV_AUTOPILOT_PX4, MAV_TYPE_QUADROTOR);
+    controller._bindRequestVehicle(&vehicle);
+    FactGroup *gps = vehicle.getFactGroup(QStringLiteral("gps"));
+    mavlink_gps_raw_int_t sample{};
+    sample.fix_type = 3;
+    sample.satellites_visible = 10;
+    sample.eph = 100;
+    sample.epv = 100;
+    mavlink_message_t message{};
+    mavlink_msg_gps_raw_int_encode(1, MAV_COMP_ID_AUTOPILOT1, &message, &sample);
+    gps->handleMessage(&vehicle, message);
+    QJsonObject result = _immediateToolResult(controller, QStringLiteral("get_fact_group"),
+        QJsonObject{{QStringLiteral("group_name"), QStringLiteral("gps")}});
+    QCOMPARE(result.value(QStringLiteral("status")).toString(), QStringLiteral("ok"));
+    const QDateTime firstReceipt = gps->telemetryReceivedAt(QStringLiteral("lock"));
+    QSignalSpy changed(gps->getFact(QStringLiteral("lock")), &Fact::rawValueChanged);
+    QTest::qSleep(10);
+    gps->handleMessage(&vehicle, message); // Identical payload is still new evidence.
+    QVERIFY(gps->telemetryReceivedAt(QStringLiteral("lock")) > firstReceipt);
+    QCOMPARE(changed.count(), 0);
+
+    sample.eph = UINT16_MAX;
+    mavlink_msg_gps_raw_int_encode(1, MAV_COMP_ID_AUTOPILOT1, &message, &sample);
+    gps->handleMessage(&vehicle, message);
+    result = _immediateToolResult(controller, QStringLiteral("get_fact_group"),
+        QJsonObject{{QStringLiteral("group_name"), QStringLiteral("gps")}});
+    QCOMPARE(result.value(QStringLiteral("status")).toString(), QStringLiteral("partial"));
+    const QJsonObject hdop = result.value(QStringLiteral("data")).toObject().value(QStringLiteral("facts")).toObject().value(QStringLiteral("hdop")).toObject();
+    QVERIFY(hdop.value(QStringLiteral("rawValue")).isNull());
+    QVERIFY(!hdop.value(QStringLiteral("valueValid")).toBool());
+    QTest::qSleep(10);
+    result = _immediateToolResult(controller, QStringLiteral("get_fact_group"),
+        QJsonObject{{QStringLiteral("group_name"), QStringLiteral("gps")}, {QStringLiteral("max_age_ms"), 1}});
+    QCOMPARE(result.value(QStringLiteral("status")).toString(), QStringLiteral("stale"));
+}
+
+void AIDiagnosticControllerTest::_partialTelemetryDoesNotRefreshFields_test()
+{
+    Vehicle vehicle(MAV_AUTOPILOT_PX4, MAV_TYPE_QUADROTOR);
+    FactGroup *gps = vehicle.getFactGroup(QStringLiteral("gps"));
+    mavlink_gps_raw_int_t sample{};
+    sample.fix_type = 3;
+    mavlink_message_t message{};
+    mavlink_msg_gps_raw_int_encode(1, MAV_COMP_ID_AUTOPILOT1, &message, &sample);
+    gps->handleMessage(&vehicle, message);
+    const QDateTime lockReceipt = gps->telemetryReceivedAt(QStringLiteral("lock"));
+    QTest::qSleep(10);
+    mavlink_high_latency_t partial{};
+    mavlink_msg_high_latency_encode(1, MAV_COMP_ID_AUTOPILOT1, &message, &partial);
+    gps->handleMessage(&vehicle, message);
+    QCOMPARE(gps->telemetryReceivedAt(QStringLiteral("lock")), lockReceipt);
+    QVERIFY(gps->telemetryReceivedAt(QStringLiteral("lat")) > lockReceipt);
+    const QJsonObject data = AIDiagnosticContextBuilder::factGroupToJson(gps, 1);
+    const QJsonObject lock = data.value(QStringLiteral("facts")).toObject().value(QStringLiteral("lock")).toObject();
+    QCOMPARE(lock.value(QStringLiteral("freshness")).toObject().value(QStringLiteral("state")).toString(), QStringLiteral("stale"));
+}
+
 void AIDiagnosticControllerTest::_assistantPagesLoad_test()
 {
     QQmlEngine engine;
