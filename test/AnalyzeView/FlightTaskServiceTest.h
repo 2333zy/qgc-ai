@@ -25,6 +25,8 @@ private slots:
     void _missionStartInterrupted();
     void _missionStartInterruptedAfterArming_data();
     void _missionStartInterruptedAfterArming();
+    void _missionChatPreparesCardOnly();
+    void _missionPanelPersistenceAndLayout();
 private:
     bool _prepareReady(FlightTaskService &service);
 };

@@ -3,11 +3,20 @@
 #include "FlightTaskService.h"
 #include "PreflightTestHelpers.h"
 #include "VehicleLinkManager.h"
+#include "AIDiagnosticController.h"
+#include "QGCApplication.h"
+#include "QGCPalette.h"
 #include "AppSettings.h"
 #include "SettingsManager.h"
 #include <QtCore/QScopeGuard>
 
+#include <QtCore/QDir>
 #include <QtCore/QJsonDocument>
+#include <QtGui/QImage>
+#include <QtQml/QQmlComponent>
+#include <QtQml/QQmlEngine>
+#include <QtQuick/QQuickItem>
+#include <QtQuick/QQuickWindow>
 #include <QtTest/QTest>
 
 using namespace PreflightTestHelpers;
@@ -327,4 +336,89 @@ void FlightTaskServiceTest::_missionStartInterruptedAfterArming()
     QTRY_COMPARE_WITH_TIMEOUT(service.missionExecution().value("state").toString(), QStringLiteral("unverified"), 1000);
     service.confirmMissionExecution(id);
     QCOMPARE(service.missionExecution().value("state").toString(), QStringLiteral("unverified"));
+}
+
+void FlightTaskServiceTest::_missionChatPreparesCardOnly()
+{
+    _connectMockLink();
+    FlightTaskService *service = qgcApp()->flightTaskService();
+    QVERIFY2(_prepareReady(*service), qPrintable(QJsonDocument(QJsonObject::fromVariantMap(service->missionReadiness())).toJson()));
+    QVariantMap request;
+    {
+        AIDiagnosticController controller;
+        QSignalSpy answers(&controller, &AIDiagnosticController::answerReady);
+        controller.ask(QStringLiteral("执行飞行航线"));
+        QCOMPARE(answers.count(), 1);
+        request = service->missionExecution();
+        QCOMPARE(request.value("state").toString(), QStringLiteral("awaiting_confirmation"));
+        QVERIFY(!_vehicle->armed());
+        QCOMPARE(_mockLink->receivedMavCommandCount(MAV_CMD_COMPONENT_ARM_DISARM), 0);
+    }
+    // Reopening the assistant does not replace its application-owned confirmation.
+    AIDiagnosticController reopened;
+    QCOMPARE(service->missionExecution(), request);
+    service->cancelMissionExecution(request.value("requestId").toString());
+}
+
+void FlightTaskServiceTest::_missionPanelPersistenceAndLayout()
+{
+    _connectMockLink();
+    FlightTaskService service;
+    QVERIFY2(_prepareReady(service), qPrintable(QJsonDocument(QJsonObject::fromVariantMap(service.missionReadiness())).toJson()));
+    const QVariantMap request = service.prepareMissionExecution(_vehicle);
+    QCOMPARE(request.value("state").toString(), QStringLiteral("awaiting_confirmation"));
+    QQmlEngine engine;
+    engine.addImportPath(QStringLiteral("qrc:/qml"));
+    QSignalSpy warnings(&engine, &QQmlEngine::warnings);
+    QQmlComponent component(&engine, QUrl(QStringLiteral("qrc:/qml/QGroundControl/AnalyzeView/AIMissionPanel.qml")));
+    QVERIFY2(component.isReady(), qPrintable(component.errorString()));
+    const QVariantMap properties{{QStringLiteral("taskService"), QVariant::fromValue<QObject*>(&service)}};
+    QScopedPointer<QObject> panel(component.createWithInitialProperties(properties));
+    QVERIFY2(panel, qPrintable(component.errorString()));
+    QQuickItem *visual = qobject_cast<QQuickItem*>(panel.data());
+    QVERIFY(visual);
+    QObject *confirm = panel->findChild<QObject*>(QStringLiteral("confirmMissionExecutionButton"));
+    QVERIFY(confirm);
+    QVERIFY(!confirm->property("enabled").toBool());
+    panel->setProperty("reviewed", true);
+    QVERIFY(confirm->property("enabled").toBool());
+    {
+        QScopedPointer<QObject> recreated(component.createWithInitialProperties(properties));
+        QVERIFY(recreated);
+        QVERIFY(!recreated->property("reviewed").toBool());
+        QCOMPARE(recreated->property("execution").toMap().value("requestId"), request.value("requestId"));
+    }
+    QQuickWindow window;
+    QGCPalette palette;
+    window.setColor(palette.window());
+    visual->setParentItem(window.contentItem());
+    panel->setProperty("detailsExpanded", true);
+    window.show();
+    for (int width : {720, 420}) {
+        visual->setWidth(width);
+        QTest::qWait(100);
+        visual->setHeight(visual->implicitHeight());
+        window.resize(width, qCeil(visual->implicitHeight()));
+        QTest::qWait(100);
+        QVERIFY(visual->height() > 0);
+        const auto checkBounds = [width](QQuickItem *parent, const auto &self) -> bool {
+            for (QQuickItem *child : parent->childItems()) {
+                if (child->isVisible() && child->width() > width + 1) return false;
+                if (!self(child, self)) return false;
+            }
+            return true;
+        };
+        QVERIFY(checkBounds(visual, checkBounds));
+        const QImage screenshot = window.grabWindow();
+        const QString output = qEnvironmentVariable("QGC_UNITTEST_OUTPUT");
+        if (!screenshot.isNull() && !output.isEmpty()) QVERIFY(screenshot.save(QDir(output).filePath(QStringLiteral("mission-panel-%1.png").arg(width))));
+    }
+    service.cancelMissionExecution(request.value("requestId").toString());
+    QVERIFY(!confirm->property("enabled").toBool());
+    QVERIFY(!panel->property("reviewed").toBool());
+    QCOMPARE(_mockLink->receivedMavCommandCount(MAV_CMD_COMPONENT_ARM_DISARM), 0);
+    for (const QList<QVariant> &notification : warnings) {
+        const auto errors = notification.first().value<QList<QQmlError>>();
+        for (const QQmlError &error : errors) QVERIFY2(!error.url().fileName().startsWith(QStringLiteral("AIMissionPanel")), qPrintable(error.toString()));
+    }
 }

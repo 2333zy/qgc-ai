@@ -176,14 +176,27 @@ AnalyzePage {
                 }
             }
 
-            AIPreflightPanel {
+            QGCFlickable {
                 Layout.fillWidth: true
+                Layout.preferredHeight: Math.min(taskPanels.implicitHeight, pageRoot.height * 0.5)
+                contentWidth: width
+                contentHeight: taskPanels.implicitHeight
+                clip: true
+
+                ColumnLayout {
+                    id: taskPanels
+                    width: parent.width
+                    spacing: ScreenTools.defaultFontPixelHeight * 0.5
+
+                    AIMissionPanel { Layout.fillWidth: true }
+                    AIPreflightPanel { Layout.fillWidth: true }
+                }
             }
 
             QGCLabel {
                 Layout.fillWidth: true
                 visible:          !aiController.configured
-                text:             qsTr("Configure an AI endpoint and model in Application Settings before asking a question.")
+                text:             qsTr("Send 执行飞行航线 to prepare a local mission confirmation. Configure an AI endpoint and model for diagnostic questions.")
                 color:            qgcPal.warningText
                 wrapMode:         Text.WordWrap
             }
@@ -353,8 +366,8 @@ AnalyzePage {
                     Layout.preferredHeight: Math.min(ScreenTools.implicitTextFieldHeight * 3,
                                                      Math.max(ScreenTools.implicitTextFieldHeight,
                                                               contentHeight + topPadding + bottomPadding))
-                    enabled:                aiController.configured && !aiController.busy
-                    placeholderText:        qsTr("Ask about PX4 status, health, sensors, parameters, or attached evidence…")
+                    enabled:                !aiController.busy
+                    placeholderText:        qsTr("Ask about PX4 status, or send 执行飞行航线…")
                     textFormat:             TextEdit.PlainText
                     wrapMode:               TextEdit.Wrap
                     selectByMouse:          true
@@ -377,7 +390,7 @@ AnalyzePage {
                 QGCButton {
                     text:      qsTr("Ask")
                     visible:   !aiController.busy
-                    enabled: aiController.configured
+                    enabled: (aiController.configured || aiController.isMissionExecutionRequest(questionInput.text))
                              && questionInput.text.trim().length > 0
                              && (aiController.activeVehicleSupported
                                  || (!aiController.activeVehicleAvailable && consoleEvidence.text.trim().length > 0))

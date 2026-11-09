@@ -116,7 +116,15 @@
             <message>
       <source>Configure an AI endpoint and model in Application Settings before asking a question.</source>
       <translation>请先在「应用设置」中配置 AI 端点与模型，然后再提问。</translation>
-    </message>  </context>
+    </message>    <message>
+      <source>Send 执行飞行航线 to prepare a local mission confirmation. Configure an AI endpoint and model for diagnostic questions.</source>
+      <translation>发送“执行飞行航线”可准备本地航线确认；诊断问答需要先配置 AI 接口和模型。</translation>
+    </message>
+    <message>
+      <source>Ask about PX4 status, or send 执行飞行航线…</source>
+      <translation>询问 PX4 状态，或发送“执行飞行航线”…</translation>
+    </message>
+  </context>
   <context>
     <name>AIDiagnosticController</name>
     <message>
@@ -505,6 +513,18 @@
     <message>
       <source>Low-privilege MAVLink command was not accepted by the vehicle.</source>
       <translation>飞行器未接受该低权限 MAVLink 命令。</translation>
+    </message>
+    <message>
+      <source>The mission request no longer matches the active aircraft.</source>
+      <translation>航线请求与当前飞行器已不一致。</translation>
+    </message>
+    <message>
+      <source>The latest user question does not explicitly request mission execution. Send the standalone command: 执行飞行航线</source>
+      <translation>当前问题没有明确要求执行航线。需要启动时，请单独发送：执行飞行航线</translation>
+    </message>
+    <message>
+      <source>Local mission workflow state. Preparing a request sends no flight commands; execution requires a separate user confirmation.</source>
+      <translation>本地航线流程状态。准备请求不会发送飞行命令，执行需要用户另行确认。</translation>
     </message>
   </context>
       <context>
@@ -19580,6 +19600,99 @@ ROTATION_NONE indicates component points in direction of flight.</source>
     <message>
       <source>QGC requires an available remote-control signal for guided flight actions.</source>
       <translation>QGC 要求遥控信号可用后才能执行引导飞行动作。</translation>
+    </message>
+  </context>
+  <context>
+    <name>AIMissionPanel</name>
+    <message>
+      <source>Takeoff</source>
+      <translation>起飞</translation>
+    </message>
+    <message>
+      <source>Waypoint</source>
+      <translation>航点</translation>
+    </message>
+    <message>
+      <source>Return to launch</source>
+      <translation>返航</translation>
+    </message>
+    <message>
+      <source>Land</source>
+      <translation>降落</translation>
+    </message>
+    <message>
+      <source>Mission action %1</source>
+      <translation>任务动作 %1</translation>
+    </message>
+    <message>
+      <source>above Home</source>
+      <translation>相对 Home</translation>
+    </message>
+    <message>
+      <source>AMSL</source>
+      <translation>海拔高度</translation>
+    </message>
+    <message>
+      <source>above terrain</source>
+      <translation>相对地形</translation>
+    </message>
+    <message>
+      <source>reference frame %1</source>
+      <translation>高度参考系 %1</translation>
+    </message>
+    <message>
+      <source>Mission execution</source>
+      <translation>航线执行</translation>
+    </message>
+    <message>
+      <source>Aircraft %1 | mission items %2 | current item %3</source>
+      <translation>飞行器 %1 | 任务项 %2 个 | 当前序号 %3</translation>
+    </message>
+    <message>
+      <source>Hide route details</source>
+      <translation>收起航线详情</translation>
+    </message>
+    <message>
+      <source>View route details</source>
+      <translation>查看航线详情</translation>
+    </message>
+    <message>
+      <source>Check: %1
+Confirmation expires: %2</source>
+      <translation>检查编号：%1
+确认截止时间：%2</translation>
+    </message>
+    <message>
+      <source>Item %1: %2</source>
+      <translation>任务项 %1：%2</translation>
+    </message>
+    <message>
+      <source>%1, %2 | altitude %3 m (%4)</source>
+      <translation>%1, %2 | 高度 %3 米（%4）</translation>
+    </message>
+    <message>
+      <source>Confirming requests mission mode and arming, which can start takeoff. These trial checks cover only part of preflight; review the route and flight area in QGC first.</source>
+      <translation>确认后将申请任务模式并解锁，飞机可能随即起飞。当前规则仅覆盖部分飞前项目，请先在 QGC 核对航线和飞行环境。</translation>
+    </message>
+    <message>
+      <source>I have reviewed the route and completed the remaining preflight checks.</source>
+      <translation>我已核对航线，并完成其余飞前检查。</translation>
+    </message>
+    <message>
+      <source>Cancel request</source>
+      <translation>取消请求</translation>
+    </message>
+    <message>
+      <source>Confirm and start mission</source>
+      <translation>确认并启动航线</translation>
+    </message>
+    <message>
+      <source>Use QGC flight controls to take over or stop the flight. Closing this page does not cancel commands already sent.</source>
+      <translation>如需接管或停止飞行，请使用 QGC 飞行控制。关闭此页面不会撤销已发送的命令。</translation>
+    </message>
+    <message>
+      <source>Start confirmed at %1. Continuous flight monitoring is not yet available.</source>
+      <translation>启动确认时间：%1。当前尚未接入持续飞行监控。</translation>
     </message>
   </context>
 </TS>

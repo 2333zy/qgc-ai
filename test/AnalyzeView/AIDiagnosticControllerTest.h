@@ -20,6 +20,10 @@ class AIDiagnosticControllerTest : public UnitTest
 
 private slots:
     void _assistantPagesLoad_test();
+    void _missionIntent_data();
+    void _missionIntent();
+    void _localMissionRequestDoesNotUseNetwork();
+    void _missionToolsCannotAuthorizeFlight();
     void _settingsCompatibilityAlias_test();
     void _contextSchemaWithoutVehicle_test();
     void _responseLanguagePolicy_test();
