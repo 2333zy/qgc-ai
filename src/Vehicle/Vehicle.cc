@@ -289,12 +289,14 @@ void Vehicle::_commonInit()
     _vehicleLinkManager             = new VehicleLinkManager            (this);
     connect(_vehicleLinkManager, &VehicleLinkManager::communicationLostChanged, this, [this](bool lost) {
         if (!lost) return;
+        _missionManager->invalidateMissionSync();
         _healthAndArmingCheckReport.invalidate();
         for (const QSharedPointer<EventHandler> &handler : std::as_const(_events)) {
             handler->invalidateHealthAndArmingChecks();
         }
     });
     connect(_vehicleLinkManager, &VehicleLinkManager::allLinksRemoved, this, [this] {
+        _missionManager->invalidateMissionSync();
         _healthAndArmingCheckReport.invalidate();
         for (const QSharedPointer<EventHandler> &handler : std::as_const(_events)) {
             handler->invalidateHealthAndArmingChecks();

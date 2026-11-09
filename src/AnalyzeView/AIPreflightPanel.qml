@@ -34,6 +34,9 @@ ColumnLayout {
         if (freshness.decodedAtUtc) {
             return qsTr("Event report decoded: %1; retained until invalidated.").arg(freshness.decodedAtUtc)
         }
+        if (freshness.state === "snapshot") {
+            return qsTr("Mission data cached at check time.")
+        }
         return qsTr("Reception time unknown")
     }
 
@@ -82,7 +85,7 @@ ColumnLayout {
 
     QGCLabel {
         Layout.fillWidth: true
-        text: qsTr("Trial profile: battery and flight-controller health only. Other preflight and manual checks remain required. Pack voltage is checked for valid data; no voltage threshold is configured.")
+        text: qsTr("Trial profile: battery, mission route, and flight-controller health. Other preflight and manual checks remain required. Pack voltage is checked for valid data; no voltage threshold is configured.")
         wrapMode: Text.WordWrap
         font.pointSize: ScreenTools.smallFontPointSize
     }

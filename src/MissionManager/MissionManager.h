@@ -29,6 +29,11 @@ public:
     /// Last current mission item reported while in Mission flight mode
     int lastCurrentIndex(void) const { return _lastCurrentIndex; }
 
+    /// Cached mission is verified by a successful transfer since the last communication loss.
+    bool missionSyncComplete(void) const { return _missionSyncComplete; }
+    bool missionSyncFailed(void) const { return _missionSyncFailed; }
+    void invalidateMissionSync(void) { _missionSyncComplete = false; _missionSyncFailed = false; }
+
     /// Writes the specified set mission items to the vehicle as an ArduPilot guided mode mission item.
     ///     @param gotoCoord Coordinate to move to
     ///     @param altChangeOnly true: only altitude change, false: lat/lon/alt change
@@ -50,5 +55,7 @@ private:
     void _updateMissionIndex(int index);
     void _handleHeartbeat(const mavlink_message_t& message);
 
+    bool _missionSyncComplete = false;
+    bool _missionSyncFailed = false;
     int _cachedLastCurrentIndex;
 };

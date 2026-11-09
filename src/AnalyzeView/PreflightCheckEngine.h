@@ -11,7 +11,7 @@ class PreflightCheckEngine
 public:
     struct Profile {
         QString id = QStringLiteral("battery-health-trial");
-        int version = 1;
+        int version = 2;
         double minimumBatteryPercent = 40.0;
         qint64 maximumTelemetryAgeMs = 5000;
     };

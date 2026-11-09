@@ -12,6 +12,8 @@
 #include "Fact.h"
 #include "FactGroup.h"
 #include "HealthAndArmingCheckReport.h"
+#include "MissionItem.h"
+#include "MissionManager.h"
 #include "QmlObjectListModel.h"
 #include "Vehicle.h"
 #include "VehicleLinkManager.h"
@@ -20,8 +22,48 @@
 #include <QtCore/QJsonArray>
 #include <QtCore/QMetaType>
 #include <QtCore/QStringList>
+#include <QtPositioning/QGeoCoordinate>
 
 #include <cmath>
+
+namespace {
+
+bool isMissionNavigationItem(const MissionItem *item)
+{
+    if (!item) return false;
+
+    switch (item->command()) {
+    case MAV_CMD_NAV_WAYPOINT:
+    case MAV_CMD_NAV_TAKEOFF:
+    case MAV_CMD_NAV_LAND:
+    case MAV_CMD_NAV_LOITER_UNLIM:
+    case MAV_CMD_NAV_LOITER_TURNS:
+    case MAV_CMD_NAV_LOITER_TIME:
+    case MAV_CMD_NAV_RETURN_TO_LAUNCH:
+    case MAV_CMD_NAV_SPLINE_WAYPOINT:
+    case MAV_CMD_NAV_VTOL_TAKEOFF:
+    case MAV_CMD_NAV_VTOL_LAND:
+        return true;
+    default:
+        return false;
+    }
+}
+
+bool isMissionTakeoffItem(const MissionItem *item)
+{
+    if (!item) return false;
+    return item->command() == MAV_CMD_NAV_TAKEOFF || item->command() == MAV_CMD_NAV_VTOL_TAKEOFF;
+}
+
+bool isMissionEndItem(const MissionItem *item)
+{
+    if (!item) return false;
+    return item->command() == MAV_CMD_NAV_LAND
+        || item->command() == MAV_CMD_NAV_VTOL_LAND
+        || item->command() == MAV_CMD_NAV_RETURN_TO_LAUNCH;
+}
+
+} // namespace
 
 QJsonObject AIDiagnosticContextBuilder::buildContext(Vehicle *vehicle,
                                                      const QJsonObject &px4DiagnosticEvidence,
@@ -142,6 +184,42 @@ QJsonObject AIDiagnosticContextBuilder::buildPreflightSnapshot(Vehicle *vehicle)
         {QStringLiteral("vehicleId"), vehicle->id()}, {QStringLiteral("flightMode"), vehicle->flightMode()},
         {QStringLiteral("armed"), vehicle->armed()}, {QStringLiteral("flying"), vehicle->flying()},
         {QStringLiteral("communicationLost"), vehicle->vehicleLinkManager()->communicationLost()}
+    });
+    MissionManager *missionManager = vehicle->missionManager();
+    const QList<MissionItem*> &missionItems = missionManager->missionItems();
+    const bool syncComplete = vehicle->isInitialConnectComplete() && missionManager->missionSyncComplete()
+        && !missionManager->missionSyncFailed() && !missionManager->inProgress();
+    bool hasNavigationItem = false;
+    bool hasTakeoff = false;
+    bool hasLand = false;
+    QJsonArray missionItemSnapshot;
+    for (const MissionItem *missionItem : missionItems) {
+        if (!missionItem) continue;
+        hasNavigationItem = hasNavigationItem || isMissionNavigationItem(missionItem);
+        hasTakeoff = hasTakeoff || isMissionTakeoffItem(missionItem);
+        hasLand = hasLand || isMissionEndItem(missionItem);
+        missionItemSnapshot.append(QJsonObject{
+            {QStringLiteral("sequenceNumber"), missionItem->sequenceNumber()},
+            {QStringLiteral("command"), static_cast<int>(missionItem->command())},
+            {QStringLiteral("coordinate"), _coordinateToJson(missionItem->coordinate())}
+        });
+    }
+    snapshot.insert(QStringLiteral("mission"), QJsonObject{
+        {QStringLiteral("available"), syncComplete && !missionItems.isEmpty()},
+        {QStringLiteral("source"), QStringLiteral("QGC MissionManager")},
+        {QStringLiteral("vehicleId"), vehicle->id()},
+        {QStringLiteral("syncComplete"), syncComplete},
+        {QStringLiteral("syncState"), missionManager->inProgress() ? QStringLiteral("in_progress")
+            : missionManager->missionSyncFailed() ? QStringLiteral("failed")
+            : missionManager->missionSyncComplete() ? QStringLiteral("complete")
+            : vehicle->isInitialConnectComplete() ? QStringLiteral("not_loaded") : QStringLiteral("not_ready")},
+        {QStringLiteral("inProgress"), missionManager->inProgress()},
+        {QStringLiteral("itemCount"), missionItems.count()},
+        {QStringLiteral("currentIndex"), missionManager->currentIndex()},
+        {QStringLiteral("hasNavigationItem"), hasNavigationItem},
+        {QStringLiteral("hasTakeoff"), hasTakeoff},
+        {QStringLiteral("hasLand"), hasLand},
+        {QStringLiteral("items"), missionItemSnapshot}
     });
     snapshot.insert(QStringLiteral("linkStatus"), buildLinkStatus(vehicle));
     snapshot.insert(QStringLiteral("healthAndArmingCheckReport"), buildHealthAndArmingCheckReport(vehicle));

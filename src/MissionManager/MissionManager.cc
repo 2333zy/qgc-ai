@@ -32,6 +32,27 @@ MissionManager::MissionManager(Vehicle* vehicle)
     , _cachedLastCurrentIndex   (-1)
 {
     connect(_vehicle, &Vehicle::mavlinkMessageReceived, this, &MissionManager::_mavlinkMessageReceived);
+    connect(this, &PlanManager::inProgressChanged, this, [this](bool inProgress) {
+        if (inProgress) {
+            _missionSyncComplete = false;
+            _missionSyncFailed = false;
+        }
+    });
+    connect(this, &PlanManager::error, this, [this](int, const QString &) {
+        _missionSyncComplete = false;
+        _missionSyncFailed = true;
+    });
+    connect(this, &PlanManager::newMissionItemsAvailable, this, [this](bool) {
+        _missionSyncComplete = !_missionSyncFailed;
+    });
+    connect(this, &PlanManager::sendComplete, this, [this](bool error) {
+        _missionSyncComplete = !error;
+        _missionSyncFailed = error;
+    });
+    connect(this, &PlanManager::removeAllComplete, this, [this](bool error) {
+        _missionSyncComplete = !error;
+        _missionSyncFailed = error;
+    });
 }
 
 MissionManager::~MissionManager()

@@ -1,6 +1,7 @@
 #include "PreflightCheckController.h"
 
 #include "AIDiagnosticContextBuilder.h"
+#include "MissionManager.h"
 #include "MultiVehicleManager.h"
 #include "Vehicle.h"
 #include "VehicleLinkManager.h"
@@ -67,9 +68,12 @@ void PreflightCheckController::_bindVehicle(Vehicle *vehicle)
         _vehicleConnections.append(connect(vehicle, &Vehicle::armedChanged, this, stateChanged));
         _vehicleConnections.append(connect(vehicle, &Vehicle::flyingChanged, this, stateChanged));
         _vehicleConnections.append(connect(vehicle, &Vehicle::flightModeChanged, this, stateChanged));
+        _vehicleConnections.append(connect(vehicle->missionManager(), &MissionManager::inProgressChanged, this, [this](bool inProgress) {
+            if (inProgress) _invalidate(tr("The mission route changed or started synchronizing. Run the check again."));
+        }));
         _vehicleConnections.append(connect(vehicle, &QObject::destroyed, this, [this] { _bindVehicle(nullptr); }));
     }
-    if (_report.isEmpty()) _setStatus(canCheck() ? tr("Ready for local battery and health checks.") : tr("Connect a disarmed PX4 aircraft to run local checks."));
+    if (_report.isEmpty()) _setStatus(canCheck() ? tr("Ready for local preflight checks.") : tr("Connect a disarmed PX4 aircraft to run local checks."));
     emit canCheckChanged();
 }
 
@@ -92,7 +96,7 @@ void PreflightCheckController::startCheck()
     _startedAtUtc = QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs);
     _wait.start();
     _setBusy(true);
-    _setStatus(tr("Collecting battery and health evidence (up to 10 seconds)..."));
+    _setStatus(tr("Collecting preflight evidence (up to 10 seconds)..."));
     _timer.start();
     _sample();
 }

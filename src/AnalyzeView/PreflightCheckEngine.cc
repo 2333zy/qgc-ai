@@ -199,6 +199,90 @@ QJsonObject healthItem(const QJsonObject &snapshot, const QString &prerequisite)
                 values, blocks, missing, warnings, PreflightCheckEngine::tr("Review the original PX4 problems and resolve them using the aircraft's normal procedure, then run the check again."));
 }
 
+QJsonObject missionEvidence(const QString &label, const QString &source, const QJsonValue &value, const QString &displayValue)
+{
+    return QJsonObject{
+        {QStringLiteral("label"), label}, {QStringLiteral("source"), source},
+        {QStringLiteral("value"), value}, {QStringLiteral("units"), QString()},
+        {QStringLiteral("displayValue"), displayValue},
+        {QStringLiteral("freshness"), QJsonObject{{QStringLiteral("state"), QStringLiteral("snapshot")}}}
+    };
+}
+
+QString booleanDisplay(const QJsonValue &value)
+{
+    if (!value.isBool()) return PreflightCheckEngine::tr("Unknown");
+    return value.toBool() ? PreflightCheckEngine::tr("Yes") : PreflightCheckEngine::tr("No");
+}
+
+QString missionSyncDisplay(const QString &syncState)
+{
+    if (syncState == QStringLiteral("complete")) return PreflightCheckEngine::tr("Synchronized");
+    if (syncState == QStringLiteral("in_progress")) return PreflightCheckEngine::tr("Synchronizing");
+    if (syncState == QStringLiteral("failed")) return PreflightCheckEngine::tr("Failed");
+    if (syncState == QStringLiteral("not_loaded")) return PreflightCheckEngine::tr("Not loaded");
+    if (syncState == QStringLiteral("not_ready")) return PreflightCheckEngine::tr("Not ready");
+    return PreflightCheckEngine::tr("Unknown");
+}
+
+QJsonObject missionItem(const QJsonObject &snapshot, const QString &prerequisite)
+{
+    const QJsonObject mission = snapshot.value(QStringLiteral("mission")).toObject();
+    const QJsonValue syncComplete = mission.value(QStringLiteral("syncComplete"));
+    const QJsonValue inProgress = mission.value(QStringLiteral("inProgress"));
+    const QJsonValue itemCount = mission.value(QStringLiteral("itemCount"));
+    const QJsonValue currentIndex = mission.value(QStringLiteral("currentIndex"));
+    const QJsonValue hasNavigation = mission.value(QStringLiteral("hasNavigationItem"));
+    const QJsonValue hasTakeoff = mission.value(QStringLiteral("hasTakeoff"));
+    const QJsonValue hasLand = mission.value(QStringLiteral("hasLand"));
+    const QString syncState = mission.value(QStringLiteral("syncState")).toString();
+    const QString source = mission.value(QStringLiteral("source")).toString().isEmpty()
+        ? QStringLiteral("QGC MissionManager") : mission.value(QStringLiteral("source")).toString();
+
+    QStringList blocks, missing, warnings;
+    QJsonArray values;
+    values.append(missionEvidence(PreflightCheckEngine::tr("Synchronization"), source + QStringLiteral(".syncState"),
+                                  mission.value(QStringLiteral("syncState")), missionSyncDisplay(syncState)));
+    values.append(missionEvidence(PreflightCheckEngine::tr("Mission item count"), source + QStringLiteral(".itemCount"),
+                                  itemCount, itemCount.isDouble() ? QString::number(itemCount.toInt()) : PreflightCheckEngine::tr("Unknown")));
+    values.append(missionEvidence(PreflightCheckEngine::tr("Current mission item"), source + QStringLiteral(".currentIndex"),
+                                  currentIndex, currentIndex.isDouble() ? QString::number(currentIndex.toInt()) : PreflightCheckEngine::tr("Unknown")));
+    values.append(missionEvidence(PreflightCheckEngine::tr("Executable navigation item"), source + QStringLiteral(".hasNavigationItem"),
+                                  hasNavigation, booleanDisplay(hasNavigation)));
+    values.append(missionEvidence(PreflightCheckEngine::tr("Takeoff action"), source + QStringLiteral(".hasTakeoff"),
+                                  hasTakeoff, booleanDisplay(hasTakeoff)));
+    values.append(missionEvidence(PreflightCheckEngine::tr("Landing or return action"), source + QStringLiteral(".hasLand"),
+                                  hasLand, booleanDisplay(hasLand)));
+
+    if (!prerequisite.isEmpty()) {
+        missing.append(prerequisite);
+    } else if (mission.value(QStringLiteral("vehicleId")) != snapshot.value(QStringLiteral("core")).toObject().value(QStringLiteral("vehicleId"))
+               || !mission.value(QStringLiteral("vehicleId")).isDouble()) {
+        missing.append(PreflightCheckEngine::tr("The mission cannot be associated with the current aircraft."));
+    } else if (syncState == QStringLiteral("failed")) {
+        missing.append(PreflightCheckEngine::tr("Mission synchronization with the aircraft failed; the current route is not verified."));
+    } else if (!inProgress.isBool() || inProgress.toBool() || !syncComplete.toBool() || syncState != QStringLiteral("complete")) {
+        missing.append(PreflightCheckEngine::tr("The mission has not finished synchronizing with the aircraft."));
+    } else if (!finiteNumber(itemCount) || std::floor(itemCount.toDouble()) != itemCount.toDouble() || itemCount.toDouble() <= 0
+               || !mission.value(QStringLiteral("available")).toBool()) {
+        missing.append(PreflightCheckEngine::tr("The aircraft has no mission items."));
+    } else if (!hasNavigation.isBool() || !hasNavigation.toBool()) {
+        missing.append(PreflightCheckEngine::tr("The mission contains no executable navigation item."));
+    } else {
+        if (!hasTakeoff.isBool() || !hasTakeoff.toBool()) {
+            warnings.append(PreflightCheckEngine::tr("The mission has no explicit takeoff action; verify the aircraft's mission-start behavior."));
+        }
+        if (!hasLand.isBool() || !hasLand.toBool()) {
+            warnings.append(PreflightCheckEngine::tr("The mission has no explicit landing or return action; verify the planned end behavior."));
+        }
+    }
+
+    return item(QStringLiteral("mission"), PreflightCheckEngine::tr("Mission route"),
+                PreflightCheckEngine::tr("Mission synchronization complete; at least one executable navigation item; explicit takeoff and landing or return actions are recommended."),
+                values, blocks, missing, warnings,
+                PreflightCheckEngine::tr("Open the mission plan, wait for synchronization to finish, and verify the route's start and end actions before running the check again."));
+}
+
 } // namespace
 
 QString PreflightCheckEngine::statusText(const QString &status)
@@ -220,6 +304,7 @@ QJsonObject PreflightCheckEngine::evaluate(const QJsonObject &snapshot, const Pr
                           QJsonArray(), QStringList(), QStringList{prerequisite.isEmpty() ? PreflightCheckEngine::tr("No battery telemetry has been received.") : prerequisite},
                           QStringList(), PreflightCheckEngine::tr("Check the battery connection and wait for battery telemetry, then run the check again.")));
     }
+    items.append(missionItem(snapshot, prerequisite));
     items.append(healthItem(snapshot, prerequisite));
 
     int passed = 0, warning = 0, blocked = 0, incomplete = 0, missingEvidence = 0;
@@ -242,7 +327,7 @@ QJsonObject PreflightCheckEngine::evaluate(const QJsonObject &snapshot, const Pr
         {QStringLiteral("profile"), QJsonObject{{QStringLiteral("id"), profile.id}, {QStringLiteral("version"), profile.version},
             {QStringLiteral("trial"), true}, {QStringLiteral("minimumBatteryPercent"), profile.minimumBatteryPercent},
             {QStringLiteral("maximumTelemetryAgeMs"), profile.maximumTelemetryAgeMs}, {QStringLiteral("packVoltageThresholdEnabled"), false}}},
-        {QStringLiteral("scope"), QJsonObject{{QStringLiteral("coveredChecks"), QJsonArray{QStringLiteral("battery"), QStringLiteral("health")}},
+        {QStringLiteral("scope"), QJsonObject{{QStringLiteral("coveredChecks"), QJsonArray{QStringLiteral("battery"), QStringLiteral("mission"), QStringLiteral("health")}},
             {QStringLiteral("completePreflight"), false}}},
         {QStringLiteral("summary"), QJsonObject{{QStringLiteral("status"), status}, {QStringLiteral("statusText"), statusText(status)},
             {QStringLiteral("passedCount"), passed}, {QStringLiteral("warningCount"), warning}, {QStringLiteral("blockedCount"), blocked},

@@ -19138,6 +19138,98 @@ ROTATION_NONE indicates component points in direction of flight.</source>
       <translation>飞控健康与解锁检查</translation>
     </message>
     <message>
+      <source>Yes</source>
+      <translation>是</translation>
+    </message>
+    <message>
+      <source>No</source>
+      <translation>否</translation>
+    </message>
+    <message>
+      <source>Synchronization</source>
+      <translation>同步状态</translation>
+    </message>
+    <message>
+      <source>Synchronized</source>
+      <translation>已同步</translation>
+    </message>
+    <message>
+      <source>Synchronizing</source>
+      <translation>同步中</translation>
+    </message>
+    <message>
+      <source>Failed</source>
+      <translation>失败</translation>
+    </message>
+    <message>
+      <source>Not loaded</source>
+      <translation>尚未加载</translation>
+    </message>
+    <message>
+      <source>Not ready</source>
+      <translation>未就绪</translation>
+    </message>
+    <message>
+      <source>Mission item count</source>
+      <translation>航线项目数量</translation>
+    </message>
+    <message>
+      <source>Current mission item</source>
+      <translation>当前航线项目</translation>
+    </message>
+    <message>
+      <source>Executable navigation item</source>
+      <translation>可执行导航项目</translation>
+    </message>
+    <message>
+      <source>Takeoff action</source>
+      <translation>起飞动作</translation>
+    </message>
+    <message>
+      <source>Landing or return action</source>
+      <translation>降落或返航动作</translation>
+    </message>
+    <message>
+      <source>The mission has not finished synchronizing with the aircraft.</source>
+      <translation>航线尚未完成与飞行器的同步。</translation>
+    </message>
+    <message>
+      <source>The mission cannot be associated with the current aircraft.</source>
+      <translation>无法确认该航线属于当前飞行器。</translation>
+    </message>
+    <message>
+      <source>Mission synchronization with the aircraft failed; the current route is not verified.</source>
+      <translation>与飞行器同步航线失败，当前航线尚未验证。</translation>
+    </message>
+    <message>
+      <source>The aircraft has no mission items.</source>
+      <translation>飞行器上没有航线项目。</translation>
+    </message>
+    <message>
+      <source>The mission contains no executable navigation item.</source>
+      <translation>航线中没有可执行的导航项目。</translation>
+    </message>
+    <message>
+      <source>The mission has no explicit takeoff action; verify the aircraft's mission-start behavior.</source>
+      <translation>航线没有明确的起飞动作，请确认飞行器的任务启动行为。</translation>
+    </message>
+    <message>
+      <source>The mission has no explicit landing or return action; verify the planned end behavior.</source>
+      <translation>航线没有明确的降落或返航动作，请确认计划的结束行为。</translation>
+    </message>
+    <message>
+      <source>Mission route</source>
+      <translation>任务航线</translation>
+    </message>
+    <message>
+      <source>Mission synchronization complete; at least one executable navigation item; explicit takeoff and landing or return actions are recommended.</source>
+      <translation>航线同步已完成，至少包含一个可执行导航项目；建议明确配置起飞及降落或返航动作。</translation>
+    </message>
+    <message>
+      <source>Open the mission plan, wait for synchronization to finish, and verify the route's start and end actions before running the check again.</source>
+      <translation>打开任务规划，等待同步完成，并确认航线的起始和结束动作后重新检查。</translation>
+    </message>
+    <message>
       <source>A valid report for the current mode, known arming and takeoff permissions, and no reported warnings or errors.</source>
       <translation>报告有效且适用于当前模式，解锁及起飞模式许可明确，并且没有上报警告或错误。</translation>
     </message>
@@ -19193,8 +19285,12 @@ ROTATION_NONE indicates component points in direction of flight.</source>
       <translation>飞行器的飞行状态或模式已变化，请重新检查。</translation>
     </message>
     <message>
-      <source>Ready for local battery and health checks.</source>
-      <translation>可以开始本地电池与飞控健康检查。</translation>
+      <source>The mission route changed or started synchronizing. Run the check again.</source>
+      <translation>任务航线已更改或开始同步，请重新检查。</translation>
+    </message>
+    <message>
+      <source>Ready for local preflight checks.</source>
+      <translation>可以开始本地飞前检查。</translation>
     </message>
     <message>
       <source>Connect a disarmed PX4 aircraft to run local checks.</source>
@@ -19205,8 +19301,8 @@ ROTATION_NONE indicates component points in direction of flight.</source>
       <translation>连接已中断，请在恢复连接后重新检查。</translation>
     </message>
     <message>
-      <source>Collecting battery and health evidence (up to 10 seconds)...</source>
-      <translation>正在等待电池与健康报告数据，最长等待 10 秒…</translation>
+      <source>Collecting preflight evidence (up to 10 seconds)...</source>
+      <translation>正在等待飞前检查数据，最长等待 10 秒…</translation>
     </message>
     <message>
       <source>The local check was cancelled. No new report was created.</source>
@@ -19240,6 +19336,10 @@ ROTATION_NONE indicates component points in direction of flight.</source>
       <translation>实际接收时间未知</translation>
     </message>
     <message>
+      <source>Mission data cached at check time.</source>
+      <translation>检查时缓存的任务航线数据。</translation>
+    </message>
+    <message>
       <source>Local preflight checks</source>
       <translation>本地飞前检查</translation>
     </message>
@@ -19260,8 +19360,8 @@ ROTATION_NONE indicates component points in direction of flight.</source>
       <translation>试用最低电量（%）</translation>
     </message>
     <message>
-      <source>Trial profile: battery and flight-controller health only. Other preflight and manual checks remain required. Pack voltage is checked for valid data; no voltage threshold is configured.</source>
-      <translation>试用规则仅覆盖电池和飞控健康两项，其他飞前项目及人工检查仍需完成。整包电压仅核查数据有效性，尚未配置电压门槛。</translation>
+      <source>Trial profile: battery, mission route, and flight-controller health. Other preflight and manual checks remain required. Pack voltage is checked for valid data; no voltage threshold is configured.</source>
+      <translation>试用规则覆盖电池、任务航线和飞控健康，其他飞前项目及人工检查仍需完成。整包电压仅核查数据有效性，尚未配置电压门槛。</translation>
     </message>
     <message>
       <source>%1 — passed %2, warnings %3, blocked %4, incomplete %5</source>

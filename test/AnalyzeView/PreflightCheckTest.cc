@@ -7,6 +7,8 @@
 #include "VehicleLinkManager.h"
 #include "Vehicle.h"
 #include "VehicleBatteryFactGroup.h"
+#include "MissionItem.h"
+#include "MissionManager.h"
 #include "QmlObjectListModel.h"
 #include "QGCPalette.h"
 #include "FlightTaskService.h"
@@ -54,6 +56,11 @@ QJsonObject snapshot()
         {QStringLiteral("core"), QJsonObject{{QStringLiteral("vehicleId"), 42}, {QStringLiteral("armed"), false},
             {QStringLiteral("flying"), false}, {QStringLiteral("communicationLost"), false}, {QStringLiteral("flightMode"), QStringLiteral("Position")}}},
         {QStringLiteral("linkStatus"), QJsonObject{{QStringLiteral("available"), true}, {QStringLiteral("primaryLinkConnected"), true}}},
+        {QStringLiteral("mission"), QJsonObject{{QStringLiteral("available"), true}, {QStringLiteral("source"), QStringLiteral("QGC MissionManager")},
+            {QStringLiteral("vehicleId"), 42}, {QStringLiteral("syncComplete"), true}, {QStringLiteral("syncState"), QStringLiteral("complete")},
+            {QStringLiteral("inProgress"), false}, {QStringLiteral("itemCount"), 3}, {QStringLiteral("currentIndex"), 0},
+            {QStringLiteral("hasNavigationItem"), true}, {QStringLiteral("hasTakeoff"), true}, {QStringLiteral("hasLand"), true},
+            {QStringLiteral("items"), QJsonArray()}}},
         {QStringLiteral("batteries"), QJsonArray{battery()}},
         {QStringLiteral("healthAndArmingCheckReport"), QJsonObject{
             {QStringLiteral("available"), true}, {QStringLiteral("supported"), true}, {QStringLiteral("cacheValid"), true},
@@ -96,6 +103,24 @@ void provideCompleteBatteryTelemetry(Vehicle *vehicle)
         mavlink_msg_battery_status_encode(vehicle->id(), MAV_COMP_ID_AUTOPILOT1, &message, &status);
         group->handleMessage(vehicle, message);
     }
+}
+
+bool provideMissionRoute(Vehicle *vehicle)
+{
+    MissionManager *manager = vehicle->missionManager();
+    // Use the normal upload protocol, including QGC's planned-home item.
+    QList<MissionItem*> missionItems;
+    missionItems.append(new MissionItem(0, MAV_CMD_NAV_WAYPOINT, MAV_FRAME_GLOBAL_RELATIVE_ALT,
+        0, 0, 0, 0, 37.4219999, -122.0840575, 0, true, false, manager));
+    missionItems.append(new MissionItem(1, MAV_CMD_NAV_TAKEOFF, MAV_FRAME_GLOBAL_RELATIVE_ALT,
+        0, 0, 0, 0, 37.4219999, -122.0840575, 10, true, true, manager));
+    missionItems.append(new MissionItem(2, MAV_CMD_NAV_WAYPOINT, MAV_FRAME_GLOBAL_RELATIVE_ALT,
+        0, 0, 0, 0, 37.4221, -122.0842, 20, true, false, manager));
+    missionItems.append(new MissionItem(3, MAV_CMD_NAV_RETURN_TO_LAUNCH, MAV_FRAME_GLOBAL_RELATIVE_ALT,
+        0, 0, 0, 0, 0, 0, 0, true, false, manager));
+    QSignalSpy completed(manager, &MissionManager::sendComplete);
+    manager->writeMissionItems(missionItems);
+    return (completed.count() > 0 || completed.wait(5000)) && !completed.first().first().toBool();
 }
 
 } // namespace
@@ -164,6 +189,47 @@ void PreflightCheckTest::_reportedBatteryFaults()
     QCOMPARE(firstStatus(evaluateBattery(QStringLiteral("chargeState"), fact(state))), expected);
 }
 
+void PreflightCheckTest::_missionRoute()
+{
+    const auto missionStatus = [](const QJsonObject &mission) {
+        QJsonObject input = snapshot();
+        input.insert(QStringLiteral("mission"), mission);
+        return PreflightCheckEngine::evaluate(input, PreflightCheckEngine::Profile());
+    };
+    QJsonObject mission = snapshot().value(QStringLiteral("mission")).toObject();
+    QCOMPARE(missionStatus(mission).value(QStringLiteral("items")).toArray().at(1).toObject().value(QStringLiteral("status")).toString(), QStringLiteral("passed"));
+
+    mission.insert(QStringLiteral("vehicleId"), 99);
+    QCOMPARE(missionStatus(mission).value(QStringLiteral("items")).toArray().at(1).toObject().value(QStringLiteral("status")).toString(), QStringLiteral("incomplete"));
+    mission = snapshot().value(QStringLiteral("mission")).toObject();
+    mission.remove(QStringLiteral("inProgress"));
+    QCOMPARE(missionStatus(mission).value(QStringLiteral("items")).toArray().at(1).toObject().value(QStringLiteral("status")).toString(), QStringLiteral("incomplete"));
+
+    mission = snapshot().value(QStringLiteral("mission")).toObject();
+    mission.insert(QStringLiteral("syncComplete"), false);
+    mission.insert(QStringLiteral("syncState"), QStringLiteral("in_progress"));
+    mission.insert(QStringLiteral("inProgress"), true);
+    QCOMPARE(missionStatus(mission).value(QStringLiteral("items")).toArray().at(1).toObject().value(QStringLiteral("status")).toString(), QStringLiteral("incomplete"));
+
+    mission.insert(QStringLiteral("syncState"), QStringLiteral("failed"));
+    mission.insert(QStringLiteral("inProgress"), false);
+    QCOMPARE(missionStatus(mission).value(QStringLiteral("items")).toArray().at(1).toObject().value(QStringLiteral("status")).toString(), QStringLiteral("incomplete"));
+
+    mission = snapshot().value(QStringLiteral("mission")).toObject();
+    mission.insert(QStringLiteral("itemCount"), 0);
+    QCOMPARE(missionStatus(mission).value(QStringLiteral("items")).toArray().at(1).toObject().value(QStringLiteral("status")).toString(), QStringLiteral("incomplete"));
+
+    mission = snapshot().value(QStringLiteral("mission")).toObject();
+    mission.insert(QStringLiteral("hasNavigationItem"), false);
+    QCOMPARE(missionStatus(mission).value(QStringLiteral("items")).toArray().at(1).toObject().value(QStringLiteral("status")).toString(), QStringLiteral("incomplete"));
+
+    mission = snapshot().value(QStringLiteral("mission")).toObject();
+    mission.insert(QStringLiteral("hasTakeoff"), false);
+    mission.insert(QStringLiteral("hasLand"), false);
+    const QJsonObject warningReport = missionStatus(mission);
+    QCOMPARE(warningReport.value(QStringLiteral("items")).toArray().at(1).toObject().value(QStringLiteral("status")).toString(), QStringLiteral("warning"));
+}
+
 void PreflightCheckTest::_prerequisites()
 {
     const auto check = [](const QJsonObject &input) {
@@ -200,7 +266,7 @@ void PreflightCheckTest::_multipleBatteriesAndIncompleteEvidence()
     const QJsonObject report = PreflightCheckEngine::evaluate(input, PreflightCheckEngine::Profile());
     const QJsonObject summary = report.value(QStringLiteral("summary")).toObject();
     QCOMPARE(summary.value(QStringLiteral("status")).toString(), QStringLiteral("blocked"));
-    QCOMPARE(summary.value(QStringLiteral("passedCount")).toInt(), 2);
+    QCOMPARE(summary.value(QStringLiteral("passedCount")).toInt(), 3);
     QCOMPARE(summary.value(QStringLiteral("missingEvidenceCount")).toInt(), 1);
     QCOMPARE(report.value(QStringLiteral("items")).toArray().at(1).toObject().value(QStringLiteral("id")).toString(), QStringLiteral("battery.23"));
     QVERIFY(!report.value(QStringLiteral("scope")).toObject().value(QStringLiteral("completePreflight")).toBool());
@@ -226,6 +292,92 @@ void PreflightCheckTest::_batteryTelemetryAdapter()
     const QJsonArray values = report.value(QStringLiteral("items")).toArray().first().toObject().value(QStringLiteral("evidence")).toArray();
     QCOMPARE(values.at(1).toObject().value(QStringLiteral("value")).toDouble(), 22.2);
     QVERIFY(!values.at(0).toObject().value(QStringLiteral("freshness")).toObject().value(QStringLiteral("receivedAtUtc")).toString().isEmpty());
+}
+
+void PreflightCheckTest::_missionSnapshotAdapter()
+{
+    _connectMockLink();
+    const QJsonObject emptyMission = AIDiagnosticContextBuilder::buildPreflightSnapshot(_vehicle).value(QStringLiteral("mission")).toObject();
+    QVERIFY(emptyMission.value(QStringLiteral("syncComplete")).toBool());
+    QVERIFY(!emptyMission.value(QStringLiteral("available")).toBool());
+    QCOMPARE(emptyMission.value(QStringLiteral("itemCount")).toInt(), 0);
+    QVERIFY(provideMissionRoute(_vehicle));
+    const QJsonObject mission = AIDiagnosticContextBuilder::buildPreflightSnapshot(_vehicle).value(QStringLiteral("mission")).toObject();
+    QVERIFY(mission.value(QStringLiteral("available")).toBool());
+    QVERIFY(mission.value(QStringLiteral("syncComplete")).toBool());
+    QCOMPARE(mission.value(QStringLiteral("itemCount")).toInt(), 3);
+    QVERIFY(mission.value(QStringLiteral("hasNavigationItem")).toBool());
+    QVERIFY(mission.value(QStringLiteral("hasTakeoff")).toBool());
+    QVERIFY(mission.value(QStringLiteral("hasLand")).toBool());
+    const QJsonArray items = mission.value(QStringLiteral("items")).toArray();
+    QCOMPARE(items.size(), 3);
+    QCOMPARE(items.first().toObject().value(QStringLiteral("command")).toInt(), int(MAV_CMD_NAV_TAKEOFF));
+    QCOMPARE(items.at(1).toObject().value(QStringLiteral("coordinate")).toObject().value(QStringLiteral("altitude")).toDouble(), 20.0);
+}
+
+void PreflightCheckTest::_missionSyncStatus()
+{
+    _connectMockLink();
+    MissionManager *manager = _vehicle->missionManager();
+    QVERIFY(provideMissionRoute(_vehicle));
+    QVERIFY(manager->missionSyncComplete());
+
+    // A failed upload can retain the previous local list. It must not pass checks.
+    _mockLink->setMissionItemFailureMode(MockLinkMissionItemHandler::FailWriteRequest0ErrorAck, MAV_MISSION_ERROR);
+    QSignalSpy uploaded(manager, &MissionManager::sendComplete);
+    QVERIFY(!provideMissionRoute(_vehicle));
+    QCOMPARE(uploaded.count(), 1);
+    QVERIFY(uploaded.first().first().toBool());
+    QCOMPARE(manager->missionItems().size(), 3);
+    QVERIFY(manager->missionSyncFailed());
+    QVERIFY(!manager->missionSyncComplete());
+    QJsonObject mission = AIDiagnosticContextBuilder::buildPreflightSnapshot(_vehicle).value(QStringLiteral("mission")).toObject();
+    QCOMPARE(mission.value(QStringLiteral("syncState")).toString(), QStringLiteral("failed"));
+    QVERIFY(!mission.value(QStringLiteral("available")).toBool());
+
+    _mockLink->setMissionItemFailureMode(MockLinkMissionItemHandler::FailNone, MAV_MISSION_ERROR);
+    QVERIFY(provideMissionRoute(_vehicle));
+
+    // Read failure still emits newMissionItemsAvailable; verify it stays invalid.
+    _mockLink->setMissionItemFailureMode(MockLinkMissionItemHandler::FailReadRequest0ErrorAck, MAV_MISSION_ERROR);
+    QSignalSpy loaded(manager, &MissionManager::newMissionItemsAvailable);
+    manager->loadFromVehicle();
+    QVERIFY(manager->inProgress());
+    QVERIFY(!manager->missionSyncComplete());
+    QTRY_COMPARE_WITH_TIMEOUT(loaded.count(), 1, 5000);
+    QVERIFY(manager->missionSyncFailed());
+    QVERIFY(!manager->missionSyncComplete());
+    QCOMPARE(manager->missionItems().size(), 0);
+
+    _mockLink->setMissionItemFailureMode(MockLinkMissionItemHandler::FailNone, MAV_MISSION_ERROR);
+    manager->loadFromVehicle();
+    QTRY_COMPARE_WITH_TIMEOUT(loaded.count(), 2, 5000);
+    QVERIFY(!manager->missionSyncFailed());
+    QVERIFY(manager->missionSyncComplete());
+    mission = AIDiagnosticContextBuilder::buildPreflightSnapshot(_vehicle).value(QStringLiteral("mission")).toObject();
+    QVERIFY(mission.value(QStringLiteral("available")).toBool());
+    QCOMPARE(mission.value(QStringLiteral("itemCount")).toInt(), 3);
+}
+
+void PreflightCheckTest::_missionUploadInvalidatesResult()
+{
+    _connectMockLink();
+    QVERIFY(provideMissionRoute(_vehicle));
+    events::HealthAndArmingChecks::Results checks;
+    _vehicle->healthAndArmingCheckReport()->setModeGroups(0, 0);
+    _vehicle->healthAndArmingCheckReport()->update(MAV_COMP_ID_AUTOPILOT1, checks, 0);
+    provideCompleteBatteryTelemetry(_vehicle);
+    PreflightCheckController controller;
+    controller.startCheck();
+    QVERIFY(!controller.busy());
+    QVERIFY(controller.resultCurrent());
+    const QVariantMap original = controller.report();
+
+    // Even an identical replacement route requires a new preflight check.
+    QVERIFY(provideMissionRoute(_vehicle));
+    QVERIFY(!controller.resultCurrent());
+    QCOMPARE(controller.report(), original);
+    QCOMPARE(controller.reportHistory().first().toMap(), original);
 }
 
 void PreflightCheckTest::_healthPermissions_data()
@@ -322,9 +474,11 @@ void PreflightCheckTest::_healthInvalidatedOnLinkLoss()
     HealthAndArmingCheckReport *report = _vehicle->healthAndArmingCheckReport();
     report->update(MAV_COMP_ID_AUTOPILOT1, checks, 0);
     QVERIFY(report->valid());
+    QVERIFY(_vehicle->missionManager()->missionSyncComplete());
     _mockLink->setCommLost(true);
     QTRY_VERIFY_WITH_TIMEOUT(_vehicle->vehicleLinkManager()->communicationLost(), 7000);
     QVERIFY(!report->valid());
+    QVERIFY(!_vehicle->missionManager()->missionSyncComplete());
 }
 
 void PreflightCheckTest::_manualCheckWithoutVehicle()
@@ -337,7 +491,7 @@ void PreflightCheckTest::_manualCheckWithoutVehicle()
     QVERIFY(!controller.resultCurrent());
     const QVariantMap report = controller.report();
     QVERIFY(!report.value(QStringLiteral("checkId")).toString().isEmpty());
-    QCOMPARE(report.value(QStringLiteral("summary")).toMap().value(QStringLiteral("incompleteCount")).toInt(), 2);
+    QCOMPARE(report.value(QStringLiteral("summary")).toMap().value(QStringLiteral("incompleteCount")).toInt(), 3);
     QCOMPARE(controller.reportHistory().size(), 1);
     QCOMPARE(report.value(QStringLiteral("profile")).toMap().value(QStringLiteral("minimumBatteryPercent")).toDouble(), 40.0);
 }
@@ -393,6 +547,7 @@ void PreflightCheckTest::_manualCheckCancelAndVehicleSwitch()
 void PreflightCheckTest::_manualCheckAcceptsArrivingHealthReport()
 {
     _connectMockLink();
+    QVERIFY(provideMissionRoute(_vehicle));
     PreflightCheckController controller;
     controller.startCheck();
     QVERIFY(controller.busy());
@@ -412,6 +567,7 @@ void PreflightCheckTest::_manualCheckAcceptsArrivingHealthReport()
 void PreflightCheckTest::_manualResultInvalidationPreservesEvidence()
 {
     _connectMockLink();
+    QVERIFY(provideMissionRoute(_vehicle));
     events::HealthAndArmingChecks::Results checks;
     _vehicle->healthAndArmingCheckReport()->setModeGroups(0, 0);
     _vehicle->healthAndArmingCheckReport()->update(MAV_COMP_ID_AUTOPILOT1, checks, 0);
@@ -493,7 +649,7 @@ void PreflightCheckTest::_panelLoadsAndDisplaysEvidence()
         return matches;
     };
     const auto items = findItems(visual, findItems);
-    QCOMPARE(items.size(), 2);
+    QCOMPARE(items.size(), 3);
     for (QObject *check : items) check->setProperty("evidenceExpanded", true);
     QTest::qWait(150);
     for (int width : {720, 420}) {
