@@ -23,6 +23,8 @@ class PreflightCheckController : public QObject
     Q_PROPERTY(QVariantList reportHistory READ reportHistory NOTIFY reportChanged)
     Q_PROPERTY(bool resultCurrent READ resultCurrent NOTIFY resultCurrentChanged)
     Q_PROPERTY(QString statusText READ statusText NOTIFY statusTextChanged)
+    Q_PROPERTY(QVariantMap missionReadiness READ missionReadiness NOTIFY missionReadinessChanged)
+    Q_PROPERTY(bool canConfirmMission READ canConfirmMission NOTIFY missionReadinessChanged)
 
 public:
     explicit PreflightCheckController(QObject *parent = nullptr);
@@ -34,6 +36,8 @@ public:
     QVariantList reportHistory() const { return _history.toVariantList(); }
     bool resultCurrent() const { return _resultCurrent; }
     QString statusText() const { return _statusText; }
+    QVariantMap missionReadiness() const;
+    bool canConfirmMission() const { return missionReadiness().value(QStringLiteral("canConfirm")).toBool(); }
 
     Q_INVOKABLE void startCheck();
     Q_INVOKABLE void cancel();
@@ -45,6 +49,7 @@ signals:
     void reportChanged();
     void resultCurrentChanged();
     void statusTextChanged();
+    void missionReadinessChanged();
 
 private:
     friend class PreflightCheckTest;
@@ -57,6 +62,8 @@ private:
     void _connectionChanged();
     QJsonObject _capture() const;
     static QJsonArray _verdicts(const QJsonObject &report);
+    static QString _missionSignature(const QJsonObject &snapshot);
+    void _notifyReadiness();
 
     QPointer<Vehicle> _vehicle;
     QList<QMetaObject::Connection> _vehicleConnections;
@@ -66,6 +73,7 @@ private:
     PreflightCheckEngine::Profile _runProfile;
     QJsonObject _report;
     QJsonArray _history;
+    QVariantMap _lastReadiness;
     QString _checkId;
     QString _sessionId;
     QString _startedAtUtc;

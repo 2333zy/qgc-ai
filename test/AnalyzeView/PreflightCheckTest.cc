@@ -13,6 +13,7 @@
 #include "QGCPalette.h"
 #include "FlightTaskService.h"
 #include "QGCApplication.h"
+#include "px4_custom_mode.h"
 
 #include <QtCore/QDateTime>
 #include <QtCore/QJsonArray>
@@ -885,6 +886,174 @@ void PreflightCheckTest::_manualResultInvalidationPreservesEvidence()
     QCOMPARE(controller.reportHistory().first().toMap(), original);
 }
 
+void PreflightCheckTest::_missionReadinessStates()
+{
+    _connectMockLink();
+    QVERIFY(provideMissionRoute(_vehicle));
+    provideCompleteBatteryTelemetry(_vehicle);
+    QVERIFY(providePositionTelemetry(_vehicle, _mockLink));
+    QVERIFY(provideHomeTelemetry(_vehicle, _mockLink));
+    _vehicle->healthAndArmingCheckReport()->setModeGroups(1, 2);
+    _vehicle->healthAndArmingCheckReport()->update(MAV_COMP_ID_AUTOPILOT1, permissionResults(true), 0);
+    FlightTaskService service;
+    PreflightCheckController *controller = service.preflight();
+    QSignalSpy changes(&service, &FlightTaskService::missionReadinessChanged);
+    QCOMPARE(service.missionReadiness().value(QStringLiteral("state")).toString(), QStringLiteral("unchecked"));
+    QVERIFY(!service.canConfirmMission());
+    controller->startCheck();
+    QVERIFY(!controller->busy());
+    QCOMPARE(service.missionReadiness().value(QStringLiteral("state")).toString(), QStringLiteral("ready"));
+    QVERIFY(service.canConfirmMission());
+    QVERIFY(changes.count() > 0);
+    QVERIFY(service.missionReadiness().value(QStringLiteral("reasons")).toStringList().isEmpty());
+    QVERIFY(!service.missionReadiness().value(QStringLiteral("completePreflight")).toBool());
+
+    // The report remains historical evidence when a critical state changes.
+    const QVariantMap passedReport = controller->report();
+    _vehicle->healthAndArmingCheckReport()->update(MAV_COMP_ID_AUTOPILOT1, permissionResults(false), 0);
+    QVERIFY(!service.canConfirmMission());
+    QVERIFY(!controller->resultCurrent());
+    QCOMPARE(controller->report(), passedReport);
+    controller->startCheck();
+    QCOMPARE(service.missionReadiness().value(QStringLiteral("state")).toString(), QStringLiteral("blocked"));
+    QVERIFY(!service.missionReadiness().value(QStringLiteral("reasons")).toStringList().isEmpty());
+
+    // A collection timeout is incomplete, and a cancelled recheck cannot revive it.
+    _vehicle->healthAndArmingCheckReport()->invalidate();
+    controller->_dataWaitTimeoutMs = 0;
+    controller->startCheck();
+    QCOMPARE(service.missionReadiness().value(QStringLiteral("state")).toString(), QStringLiteral("incomplete"));
+    controller->_dataWaitTimeoutMs = 10000;
+    controller->startCheck();
+    QCOMPARE(service.missionReadiness().value(QStringLiteral("state")).toString(), QStringLiteral("checking"));
+    QVERIFY(!service.canConfirmMission());
+    controller->cancel();
+    QVERIFY(!service.canConfirmMission());
+    QCOMPARE(service.missionReadiness().value(QStringLiteral("state")).toString(), QStringLiteral("expired"));
+    // A route without an end action remains a warning, even when its other checks pass.
+    _vehicle->healthAndArmingCheckReport()->update(MAV_COMP_ID_AUTOPILOT1, permissionResults(true), 0);
+    controller->_dataWaitTimeoutMs = 0;
+    _vehicle->missionManager()->missionItems().last()->setCommand(MAV_CMD_NAV_WAYPOINT);
+    controller->startCheck();
+    QCOMPARE(service.missionReadiness().value(QStringLiteral("state")).toString(), QStringLiteral("warning"));
+    QVERIFY(!service.canConfirmMission());
+}
+
+void PreflightCheckTest::_missionReadinessInvalidation_data()
+{
+    QTest::addColumn<QString>("change");
+    for (const QString &change : {QStringLiteral("battery"), QStringLiteral("gps"), QStringLiteral("position"), QStringLiteral("home"),
+        QStringLiteral("health"), QStringLiteral("permission"), QStringLiteral("mode"), QStringLiteral("mission"),
+        QStringLiteral("mission-parameters"), QStringLiteral("threshold"), QStringLiteral("armed"), QStringLiteral("vehicle"), QStringLiteral("disconnect"), QStringLiteral("stale")}) {
+        QTest::newRow(qPrintable(change)) << change;
+    }
+}
+
+void PreflightCheckTest::_missionReadinessInvalidation()
+{
+    QFETCH(QString, change);
+    _connectMockLink();
+    QVERIFY(provideMissionRoute(_vehicle));
+    provideCompleteBatteryTelemetry(_vehicle);
+    QVERIFY(providePositionTelemetry(_vehicle, _mockLink));
+    QVERIFY(provideHomeTelemetry(_vehicle, _mockLink));
+    _vehicle->healthAndArmingCheckReport()->setModeGroups(1, 2);
+    _vehicle->healthAndArmingCheckReport()->update(MAV_COMP_ID_AUTOPILOT1, permissionResults(true), 0);
+    PreflightCheckController controller;
+    if (change == QStringLiteral("stale")) controller._profile.maximumTelemetryAgeMs = 100;
+    controller.startCheck();
+    QVERIFY(!controller.busy());
+    QVERIFY(controller.canConfirmMission());
+    const QVariantMap original = controller.report();
+    QSignalSpy changed(&controller, &PreflightCheckController::missionReadinessChanged);
+    if (change == QStringLiteral("battery")) {
+        mavlink_battery_status_t battery{};
+        battery.id = qobject_cast<FactGroup*>(_vehicle->batteries()->get(0))->getFact(QStringLiteral("id"))->rawValue().toInt();
+        battery.battery_remaining = 20;
+        battery.charge_state = MAV_BATTERY_CHARGE_STATE_OK;
+        std::fill(std::begin(battery.voltages), std::end(battery.voltages), UINT16_MAX);
+        battery.voltages[0] = 22200;
+        mavlink_message_t message{};
+        mavlink_msg_battery_status_encode(_vehicle->id(), MAV_COMP_ID_AUTOPILOT1, &message, &battery);
+        QVERIFY(receiveTelemetry(_vehicle, _mockLink, message));
+    } else if (change == QStringLiteral("gps")) {
+        mavlink_gps_raw_int_t gps{};
+        gps.fix_type = GPS_FIX_TYPE_2D_FIX;
+        mavlink_message_t message{};
+        mavlink_msg_gps_raw_int_encode(_vehicle->id(), MAV_COMP_ID_AUTOPILOT1, &message, &gps);
+        QVERIFY(receiveTelemetry(_vehicle, _mockLink, message));
+    } else if (change == QStringLiteral("position")) {
+        mavlink_global_position_int_t position{};
+        mavlink_message_t message{};
+        mavlink_msg_global_position_int_encode(_vehicle->id(), MAV_COMP_ID_AUTOPILOT1, &message, &position);
+        QVERIFY(receiveTelemetry(_vehicle, _mockLink, message));
+    } else if (change == QStringLiteral("home")) {
+        QVERIFY(provideHomeTelemetry(_vehicle, _mockLink, 374229999));
+    } else if (change == QStringLiteral("health")) {
+        _vehicle->healthAndArmingCheckReport()->invalidate();
+    } else if (change == QStringLiteral("permission")) {
+        _vehicle->healthAndArmingCheckReport()->update(MAV_COMP_ID_AUTOPILOT1, permissionResults(false), 0);
+    } else if (change == QStringLiteral("mode")) {
+        mavlink_heartbeat_t heartbeat{};
+        heartbeat.base_mode = MAV_MODE_FLAG_CUSTOM_MODE_ENABLED;
+        heartbeat.custom_mode = static_cast<uint32_t>(PX4_CUSTOM_MAIN_MODE_ALTCTL) << 16;
+        mavlink_message_t message{};
+        mavlink_msg_heartbeat_encode(_vehicle->id(), MAV_COMP_ID_AUTOPILOT1, &message, &heartbeat);
+        QVERIFY(receiveTelemetry(_vehicle, _mockLink, message));
+    } else if (change == QStringLiteral("mission")) {
+        QVERIFY(provideMissionRoute(_vehicle)); // An identical re-upload also invalidates readiness.
+    } else if (change == QStringLiteral("mission-parameters")) {
+        // A changed command parameter must be caught even with unchanged coordinates and count.
+        _vehicle->missionManager()->missionItems().at(1)->setParam2(8);
+    } else if (change == QStringLiteral("threshold")) {
+        controller.setMinimumBatteryPercent(90);
+    } else if (change == QStringLiteral("armed")) {
+        mavlink_heartbeat_t heartbeat{};
+        heartbeat.base_mode = MAV_MODE_FLAG_SAFETY_ARMED;
+        mavlink_message_t message{};
+        mavlink_msg_heartbeat_encode(_vehicle->id(), MAV_COMP_ID_AUTOPILOT1, &message, &heartbeat);
+        QVERIFY(receiveTelemetry(_vehicle, _mockLink, message));
+        QVERIFY(_vehicle->armed());
+    } else if (change == QStringLiteral("vehicle")) {
+        controller._bindVehicle(nullptr);
+    } else if (change == QStringLiteral("disconnect")) {
+        _disconnectMockLink();
+    } else if (change == QStringLiteral("stale")) {
+        QTest::qSleep(120); // No timer/event processing: the getter must revalidate by itself.
+        QVERIFY(controller.resultCurrent());
+    }
+    QVERIFY(!controller.canConfirmMission());
+    QVERIFY(!controller.missionReadiness().value(QStringLiteral("reasons")).toStringList().isEmpty());
+    controller._sample();
+    QVERIFY(!controller.resultCurrent());
+    QVERIFY(changed.count() > 0);
+    QCOMPARE(controller.report(), original);
+    QCOMPARE(controller.reportHistory().first().toMap(), original);
+}
+
+void PreflightCheckTest::_missionReadinessRequiresRecheck()
+{
+    _connectMockLink();
+    QVERIFY(provideMissionRoute(_vehicle));
+    _vehicle->healthAndArmingCheckReport()->setModeGroups(1, 2);
+    _vehicle->healthAndArmingCheckReport()->update(MAV_COMP_ID_AUTOPILOT1, permissionResults(true), 0);
+    provideCompleteBatteryTelemetry(_vehicle);
+    QVERIFY(providePositionTelemetry(_vehicle, _mockLink));
+    QVERIFY(provideHomeTelemetry(_vehicle, _mockLink));
+    PreflightCheckController controller;
+    controller.startCheck();
+    QVERIFY(controller.canConfirmMission());
+    const QVariantMap original = controller.report();
+    _vehicle->healthAndArmingCheckReport()->invalidate();
+    QVERIFY(!controller.canConfirmMission());
+    _vehicle->healthAndArmingCheckReport()->update(MAV_COMP_ID_AUTOPILOT1, permissionResults(true), 0);
+    QVERIFY(!controller.canConfirmMission()); // Recovering telemetry alone does not revive the saved report.
+    controller.startCheck();
+    QVERIFY(controller.canConfirmMission());
+    QVERIFY(controller.report().value(QStringLiteral("checkId")) != original.value(QStringLiteral("checkId")));
+    QCOMPARE(controller.reportHistory().size(), 2);
+}
+
 void PreflightCheckTest::_applicationOwnedServiceAutoChecks()
 {
     _connectMockLink();
@@ -894,6 +1063,7 @@ void PreflightCheckTest::_applicationOwnedServiceAutoChecks()
     QTRY_COMPARE_WITH_TIMEOUT(reports.count(), 1, 1500);
     QVERIFY(!service.preflight()->busy());
     QVERIFY(!service.preflight()->report().isEmpty());
+    QVERIFY(!service.canConfirmMission());
     QCOMPARE(service.preflight()->reportHistory().size(), 1);
 }
 
@@ -918,6 +1088,9 @@ void PreflightCheckTest::_panelLoadsAndDisplaysEvidence()
     QObject *button = panel->findChild<QObject*>(QStringLiteral("runLocalPreflightButton"));
     QVERIFY(button);
     QVERIFY(!button->property("enabled").toBool());
+    QObject *readinessStatus = panel->findChild<QObject*>(QStringLiteral("missionReadinessStatus"));
+    QVERIFY(readinessStatus);
+    QVERIFY(!readinessStatus->property("text").toString().isEmpty());
     QJsonObject input = snapshot();
     QJsonObject health = input.value(QStringLiteral("healthAndArmingCheckReport")).toObject();
     health.insert(QStringLiteral("canArm"), false);

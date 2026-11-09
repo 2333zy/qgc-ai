@@ -11,6 +11,7 @@ FlightTaskService::FlightTaskService(QObject *parent)
     : QObject(parent)
     , _preflight(this)
 {
+    connect(&_preflight, &PreflightCheckController::missionReadinessChanged, this, &FlightTaskService::missionReadinessChanged);
     _automaticCheckTimer.setSingleShot(true);
     _automaticCheckTimer.setInterval(0);
     connect(&_automaticCheckTimer, &QTimer::timeout, this, &FlightTaskService::_runAutomaticCheck);

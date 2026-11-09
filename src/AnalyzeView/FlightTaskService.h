@@ -12,10 +12,17 @@ class FlightTaskService : public QObject
 {
     Q_OBJECT
     Q_PROPERTY(PreflightCheckController *preflight READ preflight CONSTANT)
+    Q_PROPERTY(QVariantMap missionReadiness READ missionReadiness NOTIFY missionReadinessChanged)
+    Q_PROPERTY(bool canConfirmMission READ canConfirmMission NOTIFY missionReadinessChanged)
 
 public:
     explicit FlightTaskService(QObject *parent = nullptr);
     PreflightCheckController *preflight() { return &_preflight; }
+    QVariantMap missionReadiness() const { return _preflight.missionReadiness(); }
+    bool canConfirmMission() const { return _preflight.canConfirmMission(); }
+
+signals:
+    void missionReadinessChanged();
 
 private:
     void _activeVehicleChanged(Vehicle *vehicle);

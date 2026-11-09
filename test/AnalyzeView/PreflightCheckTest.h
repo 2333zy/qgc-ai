@@ -38,6 +38,10 @@ private slots:
     void _manualCheckCancelAndVehicleSwitch();
     void _manualCheckAcceptsArrivingHealthReport();
     void _manualResultInvalidationPreservesEvidence();
+    void _missionReadinessStates();
+    void _missionReadinessInvalidation_data();
+    void _missionReadinessInvalidation();
+    void _missionReadinessRequiresRecheck();
     void _applicationOwnedServiceAutoChecks();
     void _panelLoadsAndDisplaysEvidence();
 };

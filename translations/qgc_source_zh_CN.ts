@@ -19297,6 +19297,17 @@ ROTATION_NONE indicates component points in direction of flight.</source>
   </context>
   <context>
     <name>PreflightCheckController</name>
+    <message><source>Collecting mission-start evidence.</source><translation>正在收集航线启动依据。</translation></message>
+    <message><source>Wait for the local preflight check to finish.</source><translation>请等待本地飞前检查完成。</translation></message>
+    <message><source>Mission readiness has not been checked.</source><translation>尚未检查航线启动条件。</translation></message>
+    <message><source>Run local preflight checks before requesting mission confirmation.</source><translation>请先完成本地飞前检查，再申请执行航线。</translation></message>
+    <message><source>Connect a disarmed PX4 aircraft on the ground to check mission readiness.</source><translation>请连接地面上未解锁的 PX4 飞行器，检查航线启动条件。</translation></message>
+    <message><source>Mission readiness requires a new check.</source><translation>航线启动条件需要重新检查。</translation></message>
+    <message><source>The saved result is no longer current. Run the check again.</source><translation>已保存的结果不再适用于当前状态，请重新检查。</translation></message>
+    <message><source>Ready for mission confirmation.</source><translation>当前检查项已通过，可以进入航线执行确认。</translation></message>
+    <message><source>Mission confirmation is blocked.</source><translation>存在阻塞项，暂不能进入航线执行确认。</translation></message>
+    <message><source>Resolve warnings before mission confirmation.</source><translation>请处理警告后，再进入航线执行确认。</translation></message>
+    <message><source>Mission-start evidence is incomplete.</source><translation>航线启动依据尚不完整。</translation></message>
     <message><source>The Home point changed. Run the check again.</source><translation>Home 点已变化，请重新检查。</translation></message>
     <message>
       <source>The trial threshold changed. Run the check again.</source>
@@ -19349,6 +19360,7 @@ ROTATION_NONE indicates component points in direction of flight.</source>
   </context>
   <context>
     <name>AIPreflightPanel</name>
+    <message><source>Mission readiness: %1</source><translation>航线启动条件：%1</translation></message>
     <message><source>Home received: %1; valid for this connection.</source><translation>Home 点接收时间：%1；按当前连接的缓存状态判断有效性。</translation></message>
     <message>
       <source>Received: %1; age at check: %2 ms</source>

@@ -7,6 +7,8 @@
 #include "VehicleLinkManager.h"
 
 #include <QtCore/QDateTime>
+#include <QtCore/QCryptographicHash>
+#include <QtCore/QJsonDocument>
 #include <QtCore/QUuid>
 
 #include <cmath>
@@ -17,6 +19,11 @@ PreflightCheckController::PreflightCheckController(QObject *parent)
 {
     _timer.setInterval(250);
     connect(&_timer, &QTimer::timeout, this, &PreflightCheckController::_sample);
+    connect(this, &PreflightCheckController::busyChanged, this, &PreflightCheckController::_notifyReadiness);
+    connect(this, &PreflightCheckController::reportChanged, this, &PreflightCheckController::_notifyReadiness);
+    connect(this, &PreflightCheckController::resultCurrentChanged, this, &PreflightCheckController::_notifyReadiness);
+    connect(this, &PreflightCheckController::canCheckChanged, this, &PreflightCheckController::_notifyReadiness);
+    connect(this, &PreflightCheckController::profileChanged, this, &PreflightCheckController::_notifyReadiness);
     connect(MultiVehicleManager::instance(), &MultiVehicleManager::activeVehicleChanged,
             this, &PreflightCheckController::_bindVehicle);
     _bindVehicle(MultiVehicleManager::instance()->activeVehicle());
@@ -27,6 +34,80 @@ bool PreflightCheckController::canCheck() const
     if (!_vehicle || !_vehicle->px4Firmware() || _vehicle->armed() || _vehicle->flying()) return false;
     const auto link = _vehicle->vehicleLinkManager()->primaryLink().lock();
     return link && link->isConnected() && !_vehicle->vehicleLinkManager()->communicationLost();
+}
+
+QString PreflightCheckController::_missionSignature(const QJsonObject &snapshot)
+{
+    return QString::fromLatin1(QCryptographicHash::hash(QJsonDocument(snapshot.value(QStringLiteral("mission")).toObject()).toJson(QJsonDocument::Compact),
+        QCryptographicHash::Sha256).toHex());
+}
+
+QVariantMap PreflightCheckController::missionReadiness() const
+{
+    QString state;
+    QString text;
+    QStringList reasons;
+    bool canConfirm = false;
+    if (_busy) {
+        state = QStringLiteral("checking");
+        text = tr("Collecting mission-start evidence.");
+        reasons.append(tr("Wait for the local preflight check to finish."));
+    } else if (_report.isEmpty()) {
+        state = QStringLiteral("unchecked");
+        text = tr("Mission readiness has not been checked.");
+        reasons.append(canCheck() ? tr("Run local preflight checks before requesting mission confirmation.")
+                                 : tr("Connect a disarmed PX4 aircraft on the ground to check mission readiness."));
+    } else {
+        // Read live evidence on every access so a future confirmation handler
+        // cannot authorize from the last UI refresh or a saved report alone.
+        const QJsonObject snapshot = _capture();
+        const QJsonObject live = PreflightCheckEngine::evaluate(snapshot, _profile);
+        const bool current = _resultCurrent && canCheck()
+            && _report.value(QStringLiteral("vehicleSessionId")).toString() == _sessionId
+            && _report.value(QStringLiteral("missionSignature")).toString() == _missionSignature(snapshot)
+            && _verdicts(live) == _verdicts(_report);
+        for (const QJsonValue &value : live.value(QStringLiteral("items")).toArray()) {
+            const QJsonObject check = value.toObject();
+            for (const QString &key : {QStringLiteral("blockingReasons"), QStringLiteral("missingEvidence"), QStringLiteral("warnings")}) {
+                for (const QJsonValue &reason : check.value(key).toArray()) reasons.append(reason.toString());
+            }
+        }
+        if (!current) {
+            state = QStringLiteral("expired");
+            text = tr("Mission readiness requires a new check.");
+            reasons.prepend(tr("The saved result is no longer current. Run the check again."));
+        } else {
+            state = live.value(QStringLiteral("summary")).toObject().value(QStringLiteral("status")).toString();
+            canConfirm = state == QStringLiteral("passed");
+            if (canConfirm) {
+                state = QStringLiteral("ready");
+                text = tr("Ready for mission confirmation.");
+            } else if (state == QStringLiteral("blocked")) {
+                text = tr("Mission confirmation is blocked.");
+            } else if (state == QStringLiteral("warning")) {
+                text = tr("Resolve warnings before mission confirmation.");
+            } else {
+                text = tr("Mission-start evidence is incomplete.");
+            }
+        }
+    }
+    reasons.removeDuplicates();
+    return QVariantMap{
+        {QStringLiteral("state"), state}, {QStringLiteral("statusText"), text}, {QStringLiteral("canConfirm"), canConfirm},
+        {QStringLiteral("reasons"), reasons}, {QStringLiteral("checkId"), _report.value(QStringLiteral("checkId")).toString()},
+        {QStringLiteral("vehicleId"), _vehicle ? QVariant(_vehicle->id()) : QVariant()},
+        {QStringLiteral("vehicleSessionId"), _sessionId},
+        {QStringLiteral("missionSignature"), _report.value(QStringLiteral("missionSignature")).toString()},
+        {QStringLiteral("completePreflight"), false}
+    };
+}
+
+void PreflightCheckController::_notifyReadiness()
+{
+    const QVariantMap readiness = missionReadiness();
+    if (readiness == _lastReadiness) return;
+    _lastReadiness = readiness;
+    emit missionReadinessChanged();
 }
 
 void PreflightCheckController::setMinimumBatteryPercent(double percent)
@@ -70,6 +151,24 @@ void PreflightCheckController::_bindVehicle(Vehicle *vehicle)
         _vehicleConnections.append(connect(vehicle, &Vehicle::flightModeChanged, this, stateChanged));
         _vehicleConnections.append(connect(vehicle, &Vehicle::homePositionChanged, this, [this] {
             _invalidate(tr("The Home point changed. Run the check again."));
+        }));
+        _vehicleConnections.append(connect(vehicle->healthAndArmingCheckReport(), &HealthAndArmingCheckReport::updated, this, [this] {
+            if (_resultCurrent) _sample();
+        }));
+        _vehicleConnections.append(connect(vehicle, &Vehicle::mavlinkMessageReceived, this, [this](const mavlink_message_t &message) {
+            if (!_resultCurrent) return;
+            switch (message.msgid) {
+            case MAVLINK_MSG_ID_BATTERY_STATUS:
+            case MAVLINK_MSG_ID_SYS_STATUS:
+            case MAVLINK_MSG_ID_GPS_RAW_INT:
+            case MAVLINK_MSG_ID_GLOBAL_POSITION_INT:
+            case MAVLINK_MSG_ID_HOME_POSITION:
+            case MAVLINK_MSG_ID_MISSION_CURRENT:
+                _sample();
+                break;
+            default:
+                break;
+            }
         }));
         _vehicleConnections.append(connect(vehicle->missionManager(), &MissionManager::inProgressChanged, this, [this](bool inProgress) {
             if (inProgress) _invalidate(tr("The mission route changed or started synchronizing. Run the check again."));
@@ -145,11 +244,14 @@ void PreflightCheckController::_sample()
         const bool timedOut = !complete && _wait.elapsed() >= _dataWaitTimeoutMs;
         if (complete || timedOut || !canCheck()) _finish(result, timedOut);
     } else if (_resultCurrent) {
-        const QJsonObject now = PreflightCheckEngine::evaluate(_capture(), _profile);
-        if (!canCheck() || _verdicts(now) != _verdicts(_report)) {
+        const QJsonObject snapshot = _capture();
+        const QJsonObject now = PreflightCheckEngine::evaluate(snapshot, _profile);
+        if (!canCheck() || _verdicts(now) != _verdicts(_report)
+            || _report.value(QStringLiteral("missionSignature")).toString() != _missionSignature(snapshot)) {
             _invalidate(tr("The aircraft state or evidence validity changed. The saved values are historical; run the check again."));
         }
     }
+    _notifyReadiness();
 }
 
 void PreflightCheckController::_finish(QJsonObject result, bool timedOut)
@@ -159,6 +261,7 @@ void PreflightCheckController::_finish(QJsonObject result, bool timedOut)
     result.insert(QStringLiteral("startedAtUtc"), _startedAtUtc);
     result.insert(QStringLiteral("collectionTimedOut"), timedOut);
     result.insert(QStringLiteral("collectionWaitMs"), _wait.elapsed());
+    result.insert(QStringLiteral("missionSignature"), _missionSignature(_capture()));
     _report = result;
     _history.append(result);
     if (_history.size() > 20) _history.removeAt(0);

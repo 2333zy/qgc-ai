@@ -17,6 +17,7 @@ ColumnLayout {
     readonly property bool hasReport: !!report.checkId
 
     readonly property var localController: QGroundControl.flightTaskService.preflight
+    readonly property var readiness: QGroundControl.flightTaskService.missionReadiness
 
     QGCPalette { id: panelPalette }
 
@@ -99,6 +100,27 @@ ColumnLayout {
         textFormat: Text.PlainText
         wrapMode: Text.WordWrap
         color: root.hasReport && !localController.resultCurrent ? panelPalette.warningText : panelPalette.text
+    }
+
+    QGCLabel {
+        objectName: "missionReadinessStatus"
+        Layout.fillWidth: true
+        text: qsTr("Mission readiness: %1").arg(root.readiness.statusText)
+        textFormat: Text.PlainText
+        font.bold: true
+        wrapMode: Text.WordWrap
+        color: root.readiness.canConfirm ? panelPalette.colorGreen
+            : root.readiness.state === "blocked" ? panelPalette.colorRed : panelPalette.warningText
+    }
+
+    QGCLabel {
+        objectName: "missionReadinessReasons"
+        Layout.fillWidth: true
+        visible: root.readiness.reasons.length > 0
+        text: root.readiness.reasons.join("\n")
+        textFormat: Text.PlainText
+        wrapMode: Text.WordWrap
+        font.pointSize: ScreenTools.smallFontPointSize
     }
 
     RowLayout {

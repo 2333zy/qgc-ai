@@ -201,6 +201,10 @@ QJsonObject AIDiagnosticContextBuilder::buildPreflightSnapshot(Vehicle *vehicle)
         missionItemSnapshot.append(QJsonObject{
             {QStringLiteral("sequenceNumber"), missionItem->sequenceNumber()},
             {QStringLiteral("command"), static_cast<int>(missionItem->command())},
+            {QStringLiteral("frame"), static_cast<int>(missionItem->frame())},
+            {QStringLiteral("autoContinue"), missionItem->autoContinue()},
+            {QStringLiteral("parameters"), QJsonArray{missionItem->param1(), missionItem->param2(), missionItem->param3(), missionItem->param4(),
+                missionItem->param5(), missionItem->param6(), missionItem->param7()}},
             {QStringLiteral("coordinate"), _coordinateToJson(missionItem->coordinate())}
         });
     }
