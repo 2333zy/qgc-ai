@@ -18981,6 +18981,12 @@ ROTATION_NONE indicates component points in direction of flight.</source>
   </context>
   <context>
     <name>PreflightCheckEngine</name>
+    <message><source>PX4 mission-mode arming permission</source><translation>PX4 任务模式解锁许可</translation></message>
+    <message><source>The mission-mode check group or its arming permission is unknown.</source><translation>任务模式检查组或其解锁许可未知。</translation></message>
+    <message><source>PX4 does not allow arming in mission mode.</source><translation>PX4 不允许在任务模式下解锁。</translation></message>
+    <message><source>PX4 mission permission</source><translation>PX4 任务许可</translation></message>
+    <message><source>A valid PX4 event report must explicitly allow arming in the known mission-mode check group.</source><translation>有效的 PX4 事件报告必须明确允许在已知的任务模式检查组中解锁。</translation></message>
+    <message><source>Resolve PX4 mission-mode check failures, obtain a valid permission report, and run the check again.</source><translation>处理 PX4 任务模式检查失败项，取得有效的许可报告后重新检查。</translation></message>
     <message><source>Flight-controller Home point</source><translation>飞控上报的 Home 点</translation></message>
     <message><source>The Home point is not an aircraft-reported Home point for the current vehicle.</source><translation>该 Home 点并非当前飞行器实际报告的 Home 点。</translation></message>
     <message><source>A valid flight-controller Home point has not been received for this connection.</source><translation>当前连接尚未收到有效的飞控 Home 点。</translation></message>
@@ -19381,8 +19387,8 @@ ROTATION_NONE indicates component points in direction of flight.</source>
       <translation>试用最低电量（%）</translation>
     </message>
     <message>
-      <source>Trial profile: battery, positioning, Home point, mission route, and flight-controller health. Other preflight and manual checks remain required. Pack voltage is checked for valid data; no voltage threshold is configured.</source>
-      <translation>试用规则覆盖电池、定位、Home 点、任务航线和飞控健康，其他飞前项目及人工检查仍需完成。整包电压仅核查数据有效性，尚未配置电压门槛。</translation>
+      <source>Trial profile: battery, positioning, Home point, mission route, PX4 mission permission, and flight-controller health. Other preflight and manual checks remain required. Pack voltage is checked for valid data; no voltage threshold is configured.</source>
+      <translation>试用规则覆盖电池、定位、Home 点、任务航线、PX4 任务许可和飞控健康，其他飞前项目及人工检查仍需完成。整包电压仅核查数据有效性，尚未配置电压门槛。</translation>
     </message>
     <message>
       <source>%1 — passed %2, warnings %3, blocked %4, incomplete %5</source>

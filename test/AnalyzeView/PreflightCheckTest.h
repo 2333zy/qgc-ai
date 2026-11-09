@@ -27,6 +27,9 @@ private slots:
     void _missionUploadInvalidatesResult();
     void _healthPermissions_data();
     void _healthPermissions();
+    void _missionPermission_data();
+    void _missionPermission();
+    void _missionPermissionAdapter();
     void _healthModeAndProblems();
     void _healthCacheLifecycle();
     void _healthInvalidatedOnLinkLoss();

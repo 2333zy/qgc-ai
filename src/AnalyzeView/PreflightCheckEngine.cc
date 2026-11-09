@@ -298,6 +298,39 @@ QString booleanDisplay(const QJsonValue &value)
     return value.toBool() ? PreflightCheckEngine::tr("Yes") : PreflightCheckEngine::tr("No");
 }
 
+QJsonObject missionPermissionItem(const QJsonObject &snapshot, const QString &prerequisite)
+{
+    const QJsonObject report = snapshot.value(QStringLiteral("healthAndArmingCheckReport")).toObject();
+    const QJsonValue permission = report.value(QStringLiteral("canStartMission"));
+    const QString mode = snapshot.value(QStringLiteral("core")).toObject().value(QStringLiteral("flightMode")).toString();
+    QStringList blocks, missing, warnings;
+    QJsonArray values{QJsonObject{
+        {QStringLiteral("label"), PreflightCheckEngine::tr("PX4 mission-mode arming permission")},
+        {QStringLiteral("source"), QStringLiteral("PX4 healthAndArmingCheckReport.canStartMission")},
+        {QStringLiteral("value"), permission.isUndefined() ? QJsonValue(QJsonValue::Null) : permission},
+        {QStringLiteral("units"), QString()},
+        {QStringLiteral("displayValue"), permission.isBool() ? (permission.toBool() ? PreflightCheckEngine::tr("Allowed") : PreflightCheckEngine::tr("Not allowed")) : PreflightCheckEngine::tr("Unknown")},
+        {QStringLiteral("freshness"), report.value(QStringLiteral("freshness"))}
+    }};
+    if (!prerequisite.isEmpty()) {
+        missing.append(prerequisite);
+    } else if (!report.value(QStringLiteral("available")).toBool() || !report.value(QStringLiteral("supported")).toBool()
+               || !report.value(QStringLiteral("cacheValid")).toBool()
+               || report.value(QStringLiteral("freshness")).toObject().value(QStringLiteral("state")).toString() != QStringLiteral("event_state")) {
+        missing.append(PreflightCheckEngine::tr("A valid PX4 health and arming report is not available for this connection."));
+    } else if (mode.isEmpty() || report.value(QStringLiteral("flightMode")).toString() != mode
+               || !finiteNumber(report.value(QStringLiteral("modeGroup"))) || report.value(QStringLiteral("modeGroup")).toInt(-1) < 0
+               || !report.value(QStringLiteral("canStartMissionAvailable")).toBool() || !permission.isBool()) {
+        missing.append(PreflightCheckEngine::tr("The mission-mode check group or its arming permission is unknown."));
+    } else if (!permission.toBool()) {
+        blocks.append(PreflightCheckEngine::tr("PX4 does not allow arming in mission mode."));
+    }
+    return item(QStringLiteral("missionPermission"), PreflightCheckEngine::tr("PX4 mission permission"),
+                PreflightCheckEngine::tr("A valid PX4 event report must explicitly allow arming in the known mission-mode check group."),
+                values, blocks, missing, warnings,
+                PreflightCheckEngine::tr("Resolve PX4 mission-mode check failures, obtain a valid permission report, and run the check again."));
+}
+
 QString missionSyncDisplay(const QString &syncState)
 {
     if (syncState == QStringLiteral("complete")) return PreflightCheckEngine::tr("Synchronized");
@@ -390,6 +423,7 @@ QJsonObject PreflightCheckEngine::evaluate(const QJsonObject &snapshot, const Pr
     items.append(positionItem(snapshot, profile, prerequisite));
     items.append(homeItem(snapshot, prerequisite));
     items.append(missionItem(snapshot, prerequisite));
+    items.append(missionPermissionItem(snapshot, prerequisite));
     items.append(healthItem(snapshot, prerequisite));
 
     int passed = 0, warning = 0, blocked = 0, incomplete = 0, missingEvidence = 0;
@@ -412,7 +446,7 @@ QJsonObject PreflightCheckEngine::evaluate(const QJsonObject &snapshot, const Pr
         {QStringLiteral("profile"), QJsonObject{{QStringLiteral("id"), profile.id}, {QStringLiteral("version"), profile.version},
             {QStringLiteral("trial"), true}, {QStringLiteral("minimumBatteryPercent"), profile.minimumBatteryPercent},
             {QStringLiteral("maximumTelemetryAgeMs"), profile.maximumTelemetryAgeMs}, {QStringLiteral("packVoltageThresholdEnabled"), false}}},
-        {QStringLiteral("scope"), QJsonObject{{QStringLiteral("coveredChecks"), QJsonArray{QStringLiteral("battery"), QStringLiteral("position"), QStringLiteral("home"), QStringLiteral("mission"), QStringLiteral("health")}},
+        {QStringLiteral("scope"), QJsonObject{{QStringLiteral("coveredChecks"), QJsonArray{QStringLiteral("battery"), QStringLiteral("position"), QStringLiteral("home"), QStringLiteral("mission"), QStringLiteral("missionPermission"), QStringLiteral("health")}},
             {QStringLiteral("completePreflight"), false}}},
         {QStringLiteral("summary"), QJsonObject{{QStringLiteral("status"), status}, {QStringLiteral("statusText"), statusText(status)},
             {QStringLiteral("passedCount"), passed}, {QStringLiteral("warningCount"), warning}, {QStringLiteral("blockedCount"), blocked},

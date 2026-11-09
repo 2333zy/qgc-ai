@@ -79,6 +79,7 @@ QJsonObject snapshot()
             {QStringLiteral("available"), true}, {QStringLiteral("supported"), true}, {QStringLiteral("cacheValid"), true},
             {QStringLiteral("modeGroup"), 0}, {QStringLiteral("flightMode"), QStringLiteral("Position")},
             {QStringLiteral("canArm"), true}, {QStringLiteral("canTakeoffAvailable"), true}, {QStringLiteral("canTakeoff"), true},
+            {QStringLiteral("canStartMissionAvailable"), true}, {QStringLiteral("canStartMission"), true},
             {QStringLiteral("hasWarningsOrErrors"), false}, {QStringLiteral("problemsForCurrentMode"), QJsonArray()},
             {QStringLiteral("freshness"), QJsonObject{{QStringLiteral("state"), QStringLiteral("event_state")}}}}}};
 }
@@ -142,6 +143,38 @@ bool provideHomeTelemetry(Vehicle *vehicle, MockLink *link, int latitude = 37421
     home.altitude = 100000;
     mavlink_msg_home_position_encode(vehicle->id(), MAV_COMP_ID_AUTOPILOT1, &message, &home);
     return receiveTelemetry(vehicle, link, message);
+}
+
+events::HealthAndArmingChecks::Results permissionResults(bool allowMission)
+{
+    // Decode a complete event batch with separate current, takeoff, and mission groups.
+    using namespace events::parser;
+    EnumDefinition healthEnum{};
+    healthEnum.entries.emplace(1, EnumEntryDefinition{"gps", "GPS"});
+    EnumDefinition modeEnum{};
+    modeEnum.entries.emplace(1, EnumEntryDefinition{"current", "Current"});
+    modeEnum.entries.emplace(2, EnumEntryDefinition{"takeoff", "Takeoff"});
+    modeEnum.entries.emplace(4, EnumEntryDefinition{"mission", "Mission"});
+    Config config;
+    EventDefinition arming{};
+    arming.group_name = "arming_check";
+    arming.type = "summary";
+    arming.arguments = {{"chunk", BaseType::uint8_t}, {"error", BaseType::uint8_t, &healthEnum},
+        {"warning", BaseType::uint8_t, &healthEnum}, {"can_arm", BaseType::uint8_t, &modeEnum}, {"can_run", BaseType::uint8_t, &modeEnum}};
+    events::EventType armingEvent{};
+    armingEvent.arguments[3] = allowMission ? 7 : 3;
+    armingEvent.arguments[4] = 7;
+    events::HealthAndArmingChecks checks;
+    checks.handleEvent(ParsedEvent(armingEvent, config, arming));
+    EventDefinition health{};
+    health.group_name = "health";
+    health.type = "summary";
+    health.arguments = {{"chunk", BaseType::uint8_t}, {"present", BaseType::uint8_t, &healthEnum},
+        {"error", BaseType::uint8_t, &healthEnum}, {"warning", BaseType::uint8_t, &healthEnum}};
+    events::EventType healthEvent{};
+    healthEvent.arguments[1] = 1;
+    checks.handleEvent(ParsedEvent(healthEvent, config, health));
+    return checks.results();
 }
 
 void provideCompleteBatteryTelemetry(Vehicle *vehicle)
@@ -459,7 +492,7 @@ void PreflightCheckTest::_multipleBatteriesAndIncompleteEvidence()
     const QJsonObject report = PreflightCheckEngine::evaluate(input, PreflightCheckEngine::Profile());
     const QJsonObject summary = report.value(QStringLiteral("summary")).toObject();
     QCOMPARE(summary.value(QStringLiteral("status")).toString(), QStringLiteral("blocked"));
-    QCOMPARE(summary.value(QStringLiteral("passedCount")).toInt(), 5);
+    QCOMPARE(summary.value(QStringLiteral("passedCount")).toInt(), 6);
     QCOMPARE(summary.value(QStringLiteral("missingEvidenceCount")).toInt(), 1);
     QCOMPARE(report.value(QStringLiteral("items")).toArray().at(1).toObject().value(QStringLiteral("id")).toString(), QStringLiteral("battery.23"));
     QVERIFY(!report.value(QStringLiteral("scope")).toObject().value(QStringLiteral("completePreflight")).toBool());
@@ -603,6 +636,62 @@ void PreflightCheckTest::_healthPermissions()
     QCOMPARE(report.value(QStringLiteral("summary")).toObject().value(QStringLiteral("status")).toString(), expected);
 }
 
+void PreflightCheckTest::_missionPermission_data()
+{
+    QTest::addColumn<QString>("field");
+    QTest::addColumn<QJsonValue>("value");
+    QTest::addColumn<QString>("expected");
+    QTest::newRow("allowed") << QStringLiteral("canStartMission") << QJsonValue(true) << QStringLiteral("passed");
+    QTest::newRow("refused") << QStringLiteral("canStartMission") << QJsonValue(false) << QStringLiteral("blocked");
+    QTest::newRow("unknown") << QStringLiteral("canStartMission") << QJsonValue(QJsonValue::Null) << QStringLiteral("incomplete");
+    QTest::newRow("invalid-type") << QStringLiteral("canStartMission") << QJsonValue(1) << QStringLiteral("incomplete");
+    QTest::newRow("unknown-group") << QStringLiteral("canStartMissionAvailable") << QJsonValue(false) << QStringLiteral("incomplete");
+    QTest::newRow("unknown-mode") << QStringLiteral("modeGroup") << QJsonValue(QJsonValue::Null) << QStringLiteral("incomplete");
+    QTest::newRow("wrong-mode") << QStringLiteral("flightMode") << QJsonValue(QStringLiteral("Stabilized")) << QStringLiteral("incomplete");
+    QTest::newRow("invalid-cache") << QStringLiteral("cacheValid") << QJsonValue(false) << QStringLiteral("incomplete");
+    QTest::newRow("unsupported") << QStringLiteral("supported") << QJsonValue(false) << QStringLiteral("incomplete");
+    QTest::newRow("missing-report") << QStringLiteral("available") << QJsonValue(false) << QStringLiteral("incomplete");
+}
+
+void PreflightCheckTest::_missionPermission()
+{
+    QFETCH(QString, field);
+    QFETCH(QJsonValue, value);
+    QFETCH(QString, expected);
+    QJsonObject input = snapshot();
+    QJsonObject health = input.value(QStringLiteral("healthAndArmingCheckReport")).toObject();
+    health.insert(field, value);
+    input.insert(QStringLiteral("healthAndArmingCheckReport"), health);
+    QCOMPARE(reportItem(PreflightCheckEngine::evaluate(input, PreflightCheckEngine::Profile()), QStringLiteral("missionPermission"))
+        .value(QStringLiteral("status")).toString(), expected);
+}
+
+void PreflightCheckTest::_missionPermissionAdapter()
+{
+    _connectMockLink();
+    HealthAndArmingCheckReport *report = _vehicle->healthAndArmingCheckReport();
+    report->setModeGroups(1, 2);
+    for (bool allowed : {true, false}) {
+        report->update(MAV_COMP_ID_AUTOPILOT1, permissionResults(allowed), 0);
+        const QJsonObject json = AIDiagnosticContextBuilder::buildHealthAndArmingCheckReport(_vehicle);
+        QVERIFY(json.value(QStringLiteral("canArm")).toBool());
+        QVERIFY(json.value(QStringLiteral("canTakeoff")).toBool());
+        QVERIFY(json.value(QStringLiteral("canStartMissionAvailable")).toBool());
+        QCOMPARE(json.value(QStringLiteral("canStartMission")).toBool(), allowed);
+        QJsonObject input = snapshot();
+        QJsonObject core = input.value(QStringLiteral("core")).toObject();
+        core.insert(QStringLiteral("flightMode"), _vehicle->flightMode());
+        input.insert(QStringLiteral("core"), core);
+        input.insert(QStringLiteral("healthAndArmingCheckReport"), json);
+        QCOMPARE(reportItem(PreflightCheckEngine::evaluate(input, PreflightCheckEngine::Profile()), QStringLiteral("missionPermission"))
+            .value(QStringLiteral("status")).toString(), allowed ? QStringLiteral("passed") : QStringLiteral("blocked"));
+    }
+    report->setModeGroups(1, 3);
+    const QJsonObject unknown = AIDiagnosticContextBuilder::buildHealthAndArmingCheckReport(_vehicle);
+    QVERIFY(!unknown.value(QStringLiteral("canStartMissionAvailable")).toBool());
+    QVERIFY(unknown.value(QStringLiteral("canStartMission")).isNull());
+}
+
 void PreflightCheckTest::_healthModeAndProblems()
 {
     const auto healthStatus = [](const QJsonObject &health) {
@@ -636,12 +725,17 @@ void PreflightCheckTest::_healthCacheLifecycle()
     report->update(MAV_COMP_ID_AUTOPILOT1, checks, 0);
     QVERIFY(report->valid());
     QVERIFY(report->takeoffCheckAvailable());
+    QVERIFY(report->missionCheckAvailable());
+    QJsonObject missionJson = AIDiagnosticContextBuilder::buildHealthAndArmingCheckReport(&vehicle);
+    QVERIFY(missionJson.value(QStringLiteral("canStartMissionAvailable")).toBool());
+    QVERIFY(missionJson.value(QStringLiteral("canStartMission")).isBool());
     const QDateTime decodedAt = report->lastReportDecodedAtUtc();
     report->update(MAV_COMP_ID_AUTOPILOT1, checks, 1, false);
     QCOMPARE(report->lastReportDecodedAtUtc(), decodedAt);
     QCOMPARE(report->currentModeGroup(), 1);
     report->setModeGroups(2, 2);
     QVERIFY(!report->takeoffCheckAvailable());
+    QVERIFY(!report->missionCheckAvailable());
     report->invalidate();
     QVERIFY(!report->canArm());
     QVERIFY(!report->canTakeoff());
@@ -650,6 +744,8 @@ void PreflightCheckTest::_healthCacheLifecycle()
     QVERIFY(!json.value(QStringLiteral("available")).toBool());
     QVERIFY(json.value(QStringLiteral("canArm")).isNull());
     QVERIFY(json.value(QStringLiteral("canTakeoff")).isNull());
+    QVERIFY(!json.value(QStringLiteral("canStartMissionAvailable")).toBool());
+    QVERIFY(json.value(QStringLiteral("canStartMission")).isNull());
     report->update(MAV_COMP_ID_AUTOPILOT1, checks, 2, false);
     QVERIFY(!report->valid()); // A mode change cannot revive events from a previous connection.
     report->update(MAV_COMP_ID_AUTOPILOT1, checks, 2);
@@ -692,7 +788,7 @@ void PreflightCheckTest::_manualCheckWithoutVehicle()
     QVERIFY(!controller.resultCurrent());
     const QVariantMap report = controller.report();
     QVERIFY(!report.value(QStringLiteral("checkId")).toString().isEmpty());
-    QCOMPARE(report.value(QStringLiteral("summary")).toMap().value(QStringLiteral("incompleteCount")).toInt(), 5);
+    QCOMPARE(report.value(QStringLiteral("summary")).toMap().value(QStringLiteral("incompleteCount")).toInt(), 6);
     QCOMPARE(controller.reportHistory().size(), 1);
     QCOMPARE(report.value(QStringLiteral("profile")).toMap().value(QStringLiteral("minimumBatteryPercent")).toDouble(), 40.0);
 }
@@ -854,7 +950,7 @@ void PreflightCheckTest::_panelLoadsAndDisplaysEvidence()
         return matches;
     };
     const auto items = findItems(visual, findItems);
-    QCOMPARE(items.size(), 5);
+    QCOMPARE(items.size(), 6);
     for (QObject *check : items) check->setProperty("evidenceExpanded", true);
     QTest::qWait(150);
     for (int width : {720, 420}) {
