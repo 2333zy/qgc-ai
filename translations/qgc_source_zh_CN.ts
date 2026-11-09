@@ -19609,6 +19609,10 @@ ROTATION_NONE indicates component points in direction of flight.</source>
       <source>A flight session could not be created. No flight command was sent.</source>
       <translation>无法创建飞行会话，未发送飞行指令。</translation>
     </message>
+    <message>
+      <source>Finish or archive the existing flight observation before confirming another mission.</source>
+      <translation>请先完成或归档当前飞行观测，再确认另一项航线任务。</translation>
+    </message>
   </context>
   <context>
     <name>AIMissionPanel</name>
@@ -19707,8 +19711,8 @@ Confirmation expires: %2</source>
       <translation>如需接管或停止飞行，请使用 QGC 飞行控制。关闭此页面不会撤销已发送的命令。</translation>
     </message>
     <message>
-      <source>Start confirmed at %1. Continuous flight monitoring is not yet available.</source>
-      <translation>启动确认时间：%1。当前尚未接入持续飞行监控。</translation>
+      <source>Start confirmed at %1. Subsequent flight states are shown in Current flight.</source>
+      <translation>已于 %1 确认起飞，后续状态请查看“本次飞行”。</translation>
     </message>
   </context>
   <context>
@@ -19743,12 +19747,180 @@ Route fingerprint: %4</source>
       <source>Flight sessions remain available when this page is closed, until QGC exits.</source>
       <translation>关闭此页面后仍保留飞行会话，退出 QGC 后清除。</translation>
     </message>
+    <message>
+      <source>Mission completion: explicitly confirmed by the flight controller</source>
+      <translation>航线完成：飞控已明确确认</translation>
+    </message>
+    <message>
+      <source>Mission completion: unconfirmed</source>
+      <translation>航线完成：尚未确认</translation>
+    </message>
+    <message>
+      <source>Takeoff confirmed: %1
+On-ground observed: %2
+Observation ended: %3</source>
+      <translation>起飞确认：%1
+在地面观测：%2
+观测结束：%3</translation>
+    </message>
+    <message>
+      <source>This session contains observation gaps. Events during those gaps remain unknown.</source>
+      <translation>本次会话存在观测缺口，缺口期间的事件无法判断。</translation>
+    </message>
+    <message>
+      <source>The current mission cannot be verified against the initial route.</source>
+      <translation>当前航线无法与本次初始航线核验一致。</translation>
+    </message>
+    <message>
+      <source>Recent flight events</source>
+      <translation>最近飞行事件</translation>
+    </message>
+    <message>
+      <source>+%1 s: %2</source>
+      <translation>+%1 秒：%2</translation>
+    </message>
+    <message>
+      <source>The in-memory event limit was reached; the event list is incomplete.</source>
+      <translation>已达到本次运行的事件记录上限，事件列表不完整。</translation>
+    </message>
+    <message>
+      <source>End observation (does not stop the aircraft)</source>
+      <translation>结束观测（不会停止飞机）</translation>
+    </message>
   </context>
   <context>
     <name>FlightSessionService</name>
     <message>
       <source>Flight session created; waiting for takeoff confirmation.</source>
       <translation>飞行会话已创建，等待起飞确认。</translation>
+    </message>
+    <message>
+      <source>Flight observation started before sending flight commands.</source>
+      <translation>已在发送飞行指令之前开始本次观测。</translation>
+    </message>
+    <message>
+      <source>Aircraft communication was lost; the flight outcome is unknown.</source>
+      <translation>飞机通信中断，飞行结局未知。</translation>
+    </message>
+    <message>
+      <source>The aircraft disconnected; landing and mission completion are unconfirmed.</source>
+      <translation>飞机已断开连接，落地和航线完成状态尚未确认。</translation>
+    </message>
+    <message>
+      <source>The aircraft link changed; waiting for fresh flight-state telemetry.</source>
+      <translation>飞机链路已变化，等待新的飞行状态遥测。</translation>
+    </message>
+    <message>
+      <source>Mission synchronization interrupted route verification.</source>
+      <translation>航线同步中，暂时无法核验本次航线。</translation>
+    </message>
+    <message>
+      <source>The Home point changed during flight observation.</source>
+      <translation>飞行观测期间 Home 点发生变化。</translation>
+    </message>
+    <message>
+      <source>The aircraft identity changed; observation was ended without confirming the outcome.</source>
+      <translation>飞机身份发生变化，已结束观测，飞行结局未知。</translation>
+    </message>
+    <message>
+      <source>The aircraft connection object was removed; this session will not be merged with a new connection.</source>
+      <translation>飞机连接已移除；本次会话保留，不与新连接自动合并。</translation>
+    </message>
+    <message>
+      <source>A gap in flight-state telemetry interrupted the stability interval.</source>
+      <translation>飞行状态遥测出现空窗，稳定计时已重新开始。</translation>
+    </message>
+    <message>
+      <source>Arming was observed in flight-controller telemetry.</source>
+      <translation>飞控遥测确认已解锁。</translation>
+    </message>
+    <message>
+      <source>Disarming was observed in flight-controller telemetry.</source>
+      <translation>飞控遥测确认已锁定。</translation>
+    </message>
+    <message>
+      <source>Flight mode observed: %1</source>
+      <translation>观测到飞行模式：%1</translation>
+    </message>
+    <message>
+      <source>Flight-controller landed state changed.</source>
+      <translation>飞控报告的空地状态发生变化。</translation>
+    </message>
+    <message>
+      <source>Mission item observed: %1</source>
+      <translation>观测到当前航线项目：%1</translation>
+    </message>
+    <message>
+      <source>The flight controller reported a different mission identity.</source>
+      <translation>飞控报告的航线身份发生变化。</translation>
+    </message>
+    <message>
+      <source>The flight controller explicitly reported mission completion.</source>
+      <translation>飞控明确报告航线已完成。</translation>
+    </message>
+    <message>
+      <source>The mission content changed; the initial route is no longer a verified reference.</source>
+      <translation>航线内容已变化，初始航线不再作为已核验的参考。</translation>
+    </message>
+    <message>
+      <source>Flight-state telemetry is unavailable or stale; landing and completion cannot be inferred.</source>
+      <translation>飞行状态遥测缺失或过期，无法据此确认落地或任务完成。</translation>
+    </message>
+    <message>
+      <source>The flight controller reports airborne and disarmed states; waiting for consistent observations.</source>
+      <translation>飞控同时报告空中和已锁定状态，等待一致的状态依据。</translation>
+    </message>
+    <message>
+      <source>Fresh flight-state observations resumed for the same aircraft connection.</source>
+      <translation>同一飞机连接已恢复新的飞行状态观测。</translation>
+    </message>
+    <message>
+      <source>Airborne and armed states confirmed takeoff.</source>
+      <translation>空中和已解锁状态确认飞机已起飞。</translation>
+    </message>
+    <message>
+      <source>Landing was observed; waiting for on-ground and disarmed confirmation.</source>
+      <translation>观测到正在降落，等待在地面和已锁定状态确认。</translation>
+    </message>
+    <message>
+      <source>The aircraft is airborne; flight-state observation continues.</source>
+      <translation>飞机处于空中，持续观测飞行状态。</translation>
+    </message>
+    <message>
+      <source>On-ground state was observed; waiting for stable disarming.</source>
+      <translation>观测到飞机在地面，等待锁定状态稳定。</translation>
+    </message>
+    <message>
+      <source>Landed and disarmed; mission completion was confirmed.</source>
+      <translation>已落地并锁定，航线完成已确认。</translation>
+    </message>
+    <message>
+      <source>Landed and disarmed; mission completion remains unconfirmed.</source>
+      <translation>已落地并锁定，航线完成尚未确认。</translation>
+    </message>
+    <message>
+      <source>On-ground and disarmed states were observed, but takeoff was never confirmed.</source>
+      <translation>已观测到在地面且已锁定，但本次起飞未得到确认。</translation>
+    </message>
+    <message>
+      <source>Mission start ended before takeoff; on-ground and disarmed states were confirmed.</source>
+      <translation>航线启动在起飞前结束，已确认飞机在地面且已锁定。</translation>
+    </message>
+    <message>
+      <source>On-ground and disarmed states observed; waiting for the stability interval.</source>
+      <translation>已观测到在地面且已锁定，等待稳定时间满足。</translation>
+    </message>
+    <message>
+      <source>On-ground state observed; waiting for disarming.</source>
+      <translation>已观测到在地面，等待锁定。</translation>
+    </message>
+    <message>
+      <source>Waiting for takeoff telemetry.</source>
+      <translation>等待起飞遥测确认。</translation>
+    </message>
+    <message>
+      <source>Observation was ended by the user. This does not stop or control the aircraft; the flight outcome remains unknown.</source>
+      <translation>用户已结束本次观测。该操作不会停止或控制飞机，飞行结局仍未知。</translation>
     </message>
   </context>
 </TS>

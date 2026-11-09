@@ -194,6 +194,10 @@ QVariantMap FlightTaskService::prepareMissionExecution(Vehicle *expectedVehicle)
 QStringList FlightTaskService::_confirmationProblems() const
 {
     QStringList reasons = _localControlProblems();
+    if (_sessions.observing() && _sessions.currentSession().value(QStringLiteral("requestId"))
+        != _missionExecution.value(QStringLiteral("requestId"))) {
+        reasons.append(tr("Finish or archive the existing flight observation before confirming another mission."));
+    }
     const QVariantMap live = _preflight.missionReadiness();
     if (!_missionVehicle || _missionVehicle != _activeVehicle) reasons.append(tr("The active aircraft changed or disconnected."));
     if (!live.value(QStringLiteral("canConfirm")).toBool()) {
@@ -267,7 +271,7 @@ void FlightTaskService::_setMissionState(const QString &state, const QString &te
     _missionExecution.insert(QStringLiteral("reasons"), reasons);
     if (state == QStringLiteral("awaiting_confirmation") || _missionStartInProgress()) _missionTimer.start();
     else _missionTimer.stop();
-    _sessions.updateStartup(_missionExecution.value(QStringLiteral("requestId")).toString(), state, text);
+    _sessions.updateStartup(_missionExecution.value(QStringLiteral("requestId")).toString(), state, text, _armCommandSent);
     emit missionExecutionChanged();
 }
 

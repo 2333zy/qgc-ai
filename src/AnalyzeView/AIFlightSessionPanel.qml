@@ -10,12 +10,14 @@ Rectangle {
     id: root
     property var sessionService: QGroundControl.flightTaskService.sessions
     readonly property var session: sessionService.currentSession
+    readonly property bool startupInProgress: session.startupState === "setting_mode"
+        || session.startupState === "arming" || session.startupState === "waiting_takeoff"
     property bool detailsExpanded: false
 
     visible: !!session.flightId
     implicitHeight: content.implicitHeight + ScreenTools.defaultFontPixelHeight
     color: panelPalette.window
-    border.color: panelPalette.text
+    border.color: session.state === "observation_interrupted" ? panelPalette.warningText : panelPalette.text
     border.width: 1
     radius: 3
 
@@ -51,6 +53,35 @@ Rectangle {
             wrapMode: Text.WrapAnywhere
         }
 
+        QGCLabel {
+            objectName: "flightSessionCompletion"
+            Layout.fillWidth: true
+            text: root.session.missionCompletion === "confirmed"
+                ? qsTr("Mission completion: explicitly confirmed by the flight controller")
+                : qsTr("Mission completion: unconfirmed")
+            textFormat: Text.PlainText
+            wrapMode: Text.WordWrap
+        }
+
+        QGCLabel {
+            Layout.fillWidth: true
+            text: qsTr("Takeoff confirmed: %1\nOn-ground observed: %2\nObservation ended: %3")
+                .arg(root.session.takeoffConfirmedAtUtc || "—").arg(root.session.landedObservedAtUtc || "—")
+                .arg(root.session.observationEndedAtUtc || "—")
+            textFormat: Text.PlainText
+            wrapMode: Text.WrapAnywhere
+            font.pointSize: ScreenTools.smallFontPointSize
+        }
+
+        QGCLabel {
+            Layout.fillWidth: true
+            visible: !!root.session.hadObservationGap
+            text: qsTr("This session contains observation gaps. Events during those gaps remain unknown.")
+            textFormat: Text.PlainText
+            wrapMode: Text.WordWrap
+            color: panelPalette.warningText
+        }
+
         QGCButton {
             text: root.detailsExpanded ? qsTr("Hide flight details") : qsTr("View flight details")
             onClicked: root.detailsExpanded = !root.detailsExpanded
@@ -76,6 +107,50 @@ Rectangle {
                 textFormat: Text.PlainText
                 wrapMode: Text.WrapAnywhere
             }
+
+            QGCLabel {
+                Layout.fillWidth: true
+                visible: root.session.routeReferenceValid === false
+                text: qsTr("The current mission cannot be verified against the initial route.")
+                textFormat: Text.PlainText
+                wrapMode: Text.WordWrap
+                color: panelPalette.warningText
+            }
+
+            QGCLabel {
+                Layout.fillWidth: true
+                text: qsTr("Recent flight events")
+                font.bold: true
+            }
+
+            Repeater {
+                model: root.detailsExpanded ? (root.session.events || []).slice(-8) : []
+                delegate: QGCLabel {
+                    required property var modelData
+                    Layout.fillWidth: true
+                    text: qsTr("+%1 s: %2").arg((modelData.offsetMs / 1000).toFixed(1)).arg(modelData.text)
+                    textFormat: Text.PlainText
+                    wrapMode: Text.WrapAnywhere
+                    font.pointSize: ScreenTools.smallFontPointSize
+                }
+            }
+
+            QGCLabel {
+                Layout.fillWidth: true
+                visible: !!root.session.eventsTruncated
+                text: qsTr("The in-memory event limit was reached; the event list is incomplete.")
+                textFormat: Text.PlainText
+                wrapMode: Text.WordWrap
+                color: panelPalette.warningText
+            }
+        }
+
+        QGCButton {
+            objectName: "endFlightObservationButton"
+            visible: !!root.session.observing && !root.startupInProgress && root.session.state === "observation_interrupted"
+            text: qsTr("End observation (does not stop the aircraft)")
+            Layout.maximumWidth: parent.width
+            onClicked: root.sessionService.endObservation(root.session.flightId)
         }
 
         QGCLabel {

@@ -194,7 +194,7 @@ Rectangle {
         QGCLabel {
             Layout.fillWidth: true
             visible: root.execution.state === "started"
-            text: qsTr("Start confirmed at %1. Continuous flight monitoring is not yet available.").arg(root.execution.startedAtUtc || "—")
+            text: qsTr("Start confirmed at %1. Subsequent flight states are shown in Current flight.").arg(root.execution.startedAtUtc || "—")
             textFormat: Text.PlainText
             wrapMode: Text.WrapAnywhere
         }

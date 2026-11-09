@@ -300,6 +300,22 @@ void FlightTaskServiceTest::_missionStartIsConfirmedByTelemetry()
     QCOMPARE(service.prepareMissionExecution(_vehicle).value("requestId").toString(), id);
     QCOMPARE(service.missionExecution().value("state").toString(), QStringLiteral("started"));
     QVERIFY(!service.preflight()->resultCurrent());
+    // Session observers remain bound to the original aircraft after a view switch.
+    QCOMPARE(service.sessions()->currentSession().value("state").toString(), QStringLiteral("airborne"));
+    const QVariant flightId = service.sessions()->currentSession().value("flightId");
+    service._activeVehicleChanged(nullptr);
+    service.sessions()->_landedStableMs = 0;
+    mavlink_heartbeat_t heartbeat{};
+    heartbeat.type = MAV_TYPE_QUADROTOR;
+    heartbeat.autopilot = MAV_AUTOPILOT_PX4;
+    mavlink_msg_heartbeat_encode(_vehicle->id(), MAV_COMP_ID_AUTOPILOT1, &message, &heartbeat);
+    QVERIFY(receiveTelemetry(_vehicle, _mockLink, message));
+    state.landed_state = MAV_LANDED_STATE_ON_GROUND;
+    mavlink_msg_extended_sys_state_encode(_vehicle->id(), MAV_COMP_ID_AUTOPILOT1, &message, &state);
+    QVERIFY(receiveTelemetry(_vehicle, _mockLink, message));
+    QCOMPARE(service.sessions()->currentSession().value("state").toString(), QStringLiteral("ended"));
+    QCOMPARE(service.sessions()->currentSession().value("flightId"), flightId);
+    QCOMPARE(_mockLink->receivedMavCommandCount(MAV_CMD_COMPONENT_ARM_DISARM), 1);
 }
 
 void FlightTaskServiceTest::_enforcedQGCChecklist()

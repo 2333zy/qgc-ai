@@ -33,7 +33,7 @@ cd C:\Users\amov_pometheus\Desktop\qgc-ai\build\Debug
 
 模式确认等待 4 秒，解锁确认等待 4 秒，起飞遥测等待 15 秒。明确拒绝会显示失败；解锁命令已经发出后，如果失联或等待超时，会显示“启动结果未确认”，需要在 QGC 确认飞机实际状态，系统不会自动重发。取消按钮只用于取消尚未确认的请求；已经启动后，请用 QGC 飞行控制接管或停止飞行。
 
-关闭或重开 AI 页面不会替换应用持有的请求；重新打开后需要重新勾选人工核对。卡片上的“已启动”是带时间戳的历史启动记录。**持续飞行监控、异常处置和飞行结束报告尚未接入。**
+关闭或重开 AI 页面不会替换应用持有的请求；重新打开后需要重新勾选人工核对。卡片上的“已启动”是带时间戳的历史启动记录。“本次飞行”卡片已接入应用级会话、起降与观测中断跟踪，详见 [S1 飞行会话使用与验收](AI_FLIGHT_SESSION_TESTING_ZH.md)。遥测持久化、异常检测和飞行结束报告将在后续阶段接入。
 
 模型新增 `get_mission_readiness` 和 `prepare_mission_execution` 两个工具：前者只读，后者仅准备确认卡。模型没有确认、解锁或启动工具。否定句、引用、说明性问题、附加日志及历史消息不能触发本地执行请求；例如“不要执行飞行航线”“怎么执行飞行航线？”不会生成可执行请求。
 
@@ -66,10 +66,10 @@ cmd.exe /d /s /c '""D:\VS\BuildTools\VC\Auxiliary\Build\vcvars64.bat" && cmake -
 ```powershell
 $env:PATH = "D:\Qt\6.8.3\msvc2022_64\bin;" + $env:PATH
 $env:QGC_UNITTEST_OUTPUT = "C:\Users\amov_pometheus\Desktop\qgc-ai\build\test-results-mission-start"
-ctest --test-dir build/test -C Debug -R '^(PreflightCheckTest|FlightTaskServiceTest|AIDiagnosticControllerTest)$' --timeout 600 --output-on-failure
+ctest --test-dir build/test -C Debug -R '^(PreflightCheckTest|FlightTaskServiceTest|FlightSessionServiceTest|AIDiagnosticControllerTest)$' --timeout 1200 --output-on-failure
 ```
 
-QtTest 详情保存在 `build/test-results-mission-start/qgc-unittest-*.txt`，界面截图也写入该目录。自动化覆盖检查规则、确认绑定与过期、点击时复核、重复确认、模式/解锁失败、ACK 与状态区分、启动中航线或 Home 改变、断连及页面重建。航线启动回归包含多次连接和超时场景，单组可能需要约 5 分钟，命令为每组保留 10 分钟上限。测试只连接 MockLink，不连接真实飞机；真实 PX4 SITL 的完整飞行仍需按上面的步骤验收。
+QtTest 详情保存在 `build/test-results-mission-start/qgc-unittest-*.txt`，界面截图也写入该目录。自动化覆盖检查规则、确认绑定与过期、点击时复核、重复确认、模式/解锁失败、ACK 与状态区分、启动中航线或 Home 改变、断连及页面重建。航线启动回归包含多次连接和超时场景，单组在本机可能超过 10 分钟，命令为每组保留 20 分钟上限。测试只连接 MockLink，不连接真实飞机；真实 PX4 SITL 的完整飞行仍需按上面的步骤验收。
 
 新增流程还应手动验证：
 

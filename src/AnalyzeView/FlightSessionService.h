@@ -1,36 +1,77 @@
 #pragma once
 
+#include "MAVLinkLib.h"
+
+#include <QtCore/QElapsedTimer>
 #include <QtCore/QJsonObject>
 #include <QtCore/QObject>
+#include <QtCore/QPointer>
+#include <QtCore/QTimer>
 #include <QtCore/QVariantMap>
 
 class Vehicle;
 
-/// Application-owned observations, separate from the mission-start command workflow.
-/// S1 keeps sessions for the current application run; durable recording belongs to S2.
+/// Passive, application-owned observations of a confirmed mission attempt.
+/// S1 retains the last 50 sessions in memory; durable recording belongs to S2.
 class FlightSessionService : public QObject
 {
     Q_OBJECT
     Q_PROPERTY(QVariantMap currentSession READ currentSession NOTIFY sessionChanged)
     Q_PROPERTY(QVariantList history READ history NOTIFY sessionChanged)
+    Q_PROPERTY(bool observing READ observing NOTIFY sessionChanged)
 
 public:
     explicit FlightSessionService(QObject *parent = nullptr);
+    ~FlightSessionService() override;
 
     QVariantMap currentSession() const { return _session; }
     QVariantList history() const { return _history; }
+    bool observing() const { return _observing; }
 
     QString beginSession(Vehicle *vehicle, const QVariantMap &request, const QVariantMap &readiness,
                          const QVariantMap &preflightReport, const QJsonObject &snapshot);
-    void updateStartup(const QString &requestId, const QString &state, const QString &text);
+    void updateStartup(const QString &requestId, const QString &state, const QString &text, bool armCommandSent = false);
     static QString routeContentHash(const QJsonObject &mission);
+    Q_INVOKABLE void endObservation(const QString &flightId);
 
 signals:
     void sessionChanged();
 
 private:
+    friend class FlightTaskServiceTest;
+    friend class FlightSessionServiceTest;
+    void _bindVehicle(Vehicle *vehicle);
+    void _detachVehicle();
+    void _observeTelemetry(const mavlink_message_t &message);
+    void _evaluate();
+    void _checkRoute();
+    void _interrupt(const QString &reason, bool resetTelemetry = false);
+    void _finishUnknown(const QString &reason);
+    void _setState(const QString &state, const QString &text);
+    void _event(const QString &type, const QString &text, const QVariantMap &data = {});
     void _publish();
 
     QVariantMap _session;
+    QVariantMap _lastPublished;
     QVariantList _history;
+    QPointer<Vehicle> _vehicle;
+    QList<QMetaObject::Connection> _connections;
+    QTimer _timer;
+    QElapsedTimer _clock;
+    qint64 _heartbeatMs = -1;
+    qint64 _landedMs = -1;
+    qint64 _takeoffMs = -1;
+    qint64 _onGroundMs = -1;
+    qint64 _endCandidateMs = -1;
+    int _landedState = MAV_LANDED_STATE_UNDEFINED;
+    bool _armed = false;
+    bool _everArmed = false;
+    bool _observing = false;
+    bool _linkLost = false;
+    bool _routeChanged = false;
+    bool _missionActiveObserved = false;
+    quint32 _missionId = 0;
+    quint64 _vehicleUid = 0;
+    int _freshnessMs = 3000;
+    int _landedStableMs = 3000;
 };
