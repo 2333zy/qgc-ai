@@ -19439,4 +19439,43 @@ ROTATION_NONE indicates component points in direction of flight.</source>
       <translation>检查标准：%1</translation>
     </message>
   </context>
+  <context>
+    <name>FlightTaskService</name>
+    <message>
+      <source>The request does not match the active aircraft.</source>
+      <translation>请求与当前飞行器不一致。</translation>
+    </message>
+    <message>
+      <source>Mission execution cannot be confirmed.</source>
+      <translation>暂不能确认执行航线。</translation>
+    </message>
+    <message>
+      <source>Review the route and confirm within 30 seconds. No flight command has been sent.</source>
+      <translation>请核对航线并在 30 秒内确认，当前尚未发送飞行命令。</translation>
+    </message>
+    <message>
+      <source>The active aircraft changed or disconnected.</source>
+      <translation>当前飞行器已切换或断开连接。</translation>
+    </message>
+    <message>
+      <source>The aircraft, route, or preflight check changed. Request a new confirmation.</source>
+      <translation>飞行器、航线或飞前检查已变化，请重新申请确认。</translation>
+    </message>
+    <message>
+      <source>This trial requires mission item 0 to be the current item and an explicit takeoff action. Upload and verify a new ordinary mission.</source>
+      <translation>首版要求当前任务序号为 0，且第 0 项为明确的起飞动作。请上传并核对一条新的普通航线。</translation>
+    </message>
+    <message>
+      <source>Mission confirmation expired. Request a new confirmation.</source>
+      <translation>航线确认已超时，请重新申请确认。</translation>
+    </message>
+    <message>
+      <source>Mission confirmation is no longer valid.</source>
+      <translation>航线执行确认已失效。</translation>
+    </message>
+    <message>
+      <source>Mission request cancelled. No flight command has been sent.</source>
+      <translation>航线执行请求已取消，未发送飞行命令。</translation>
+    </message>
+  </context>
 </TS>
