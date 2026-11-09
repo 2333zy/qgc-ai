@@ -14,6 +14,8 @@ private slots:
     void _proposalInvalidation();
     void _proposalRequiresMissionStart_data();
     void _proposalRequiresMissionStart();
+    void _missionSpeedPrefix_data();
+    void _missionSpeedPrefix();
     void _confirmationRevalidates_data();
     void _confirmationRevalidates();
     void _enforcedQGCChecklist();
@@ -28,5 +30,5 @@ private slots:
     void _missionChatPreparesCardOnly();
     void _missionPanelPersistenceAndLayout();
 private:
-    bool _prepareReady(FlightTaskService &service);
+    bool _prepareReady(FlightTaskService &service, bool withSpeedSetting = false);
 };

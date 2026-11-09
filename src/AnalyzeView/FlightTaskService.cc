@@ -16,7 +16,31 @@
 #include <QtCore/QJsonArray>
 #include <QtCore/QUuid>
 
+#include <cmath>
 #include <utility>
+
+namespace {
+
+bool isQgcSpeedSetting(const QJsonObject &item)
+{
+    if (item.value(QStringLiteral("command")).toInt(-1) != MAV_CMD_DO_CHANGE_SPEED
+        || item.value(QStringLiteral("frame")).toInt(-1) != MAV_FRAME_MISSION
+        || !item.value(QStringLiteral("autoContinue")).toBool()) return false;
+
+    // Match SpeedSection::appendSectionItems. Do not skip arbitrary DO actions
+    // or speed commands that also change throttle or use relative values.
+    const QJsonArray parameters = item.value(QStringLiteral("parameters")).toArray();
+    if (parameters.size() != 7) return false;
+    for (const QJsonValue &parameter : parameters) {
+        if (!parameter.isDouble() || !std::isfinite(parameter.toDouble())) return false;
+    }
+    return (parameters.at(0).toDouble() == 0 || parameters.at(0).toDouble() == 1)
+        && parameters.at(1).toDouble() > 0 && parameters.at(2).toDouble() == -1
+        && parameters.at(3).toDouble() == 0 && parameters.at(4).toDouble() == 0
+        && parameters.at(5).toDouble() == 0 && parameters.at(6).toDouble() == 0;
+}
+
+} // namespace
 
 FlightTaskService::FlightTaskService(QObject *parent)
     : QObject(parent)
@@ -183,9 +207,13 @@ QStringList FlightTaskService::_confirmationProblems() const
     }
     const QJsonObject mission = _missionSnapshot.value(QStringLiteral("mission")).toObject();
     const QJsonArray items = mission.value(QStringLiteral("items")).toArray();
-    if (mission.value(QStringLiteral("currentIndex")).toInt(-1) != 0 || items.isEmpty()
-        || items.first().toObject().value(QStringLiteral("command")).toInt(-1) != MAV_CMD_NAV_TAKEOFF) {
-        reasons.append(tr("This trial requires mission item 0 to be the current item and an explicit takeoff action. Upload and verify a new ordinary mission."));
+    if (mission.value(QStringLiteral("currentIndex")).toInt(-1) != 0) {
+        reasons.append(tr("A new mission must start at current item 0. Re-upload and verify the route; resuming a previous mission is not supported."));
+    }
+    const int takeoffIndex = !items.isEmpty() && isQgcSpeedSetting(items.first().toObject()) ? 1 : 0;
+    if (takeoffIndex >= items.size()
+        || items.at(takeoffIndex).toObject().value(QStringLiteral("command")).toInt(-1) != MAV_CMD_NAV_TAKEOFF) {
+        reasons.append(tr("The mission must start with an explicit takeoff, optionally preceded by one standard QGC speed setting. Verify and re-upload the route."));
     }
     reasons.removeDuplicates();
     reasons.removeAll(QString());

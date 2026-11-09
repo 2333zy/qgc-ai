@@ -24,7 +24,7 @@ cd C:\Users\amov_pometheus\Desktop\qgc-ai\build\Debug
 
 ## 在 AI 界面启动普通航线
 
-1. 按上面的流程连接 PX4 SITL、上传航线并完成本地检查。首版只接受当前任务序号为 **0**、第 0 项为 `NAV_TAKEOFF` 的普通新航线；不自动重置任务序号，也不从中途恢复任务。如果当前序号未知，请等待飞控上报；如果停在中段，请重新准备并上传航线。
+1. 按上面的流程连接 PX4 SITL、上传航线并完成本地检查。首版只接受当前任务序号为 **0**、以 `NAV_TAKEOFF` 开始的普通新航线；起飞前允许有 **一项 QGC 标准调速设置**（`DO_CHANGE_SPEED`，绝对空速或地速、有效正速度、油门保持不变、自动继续）。因此“第 0 项调速 → 第 1 项起飞”也可以进入确认。其他前置命令、起飞前先有航点、异常调速参数均不接受。不自动重置任务序号，也不从中途恢复任务。如果当前序号未知，请等待飞控上报；如果停在中段或上一趟末尾，请重新准备并上传航线。
 2. 在 AI 输入框单独发送 **执行飞行航线**。也支持“请帮我执行当前航线”“启动已上传的飞行任务”和 `start the current flight mission` 等明确指令。这条本地入口不需要模型地址或 API Key。一般诊断问答仍需要配置模型。
 3. 查看“航线执行”卡片，核对飞机编号、任务项数量、当前序号和航线详情。卡片绑定当前飞机对象、连接会话、航线内容及检查编号，有效期 30 秒；重复请求不会延长有效期。未通过检查时，卡片会列出原因。
 4. 在 QGC 核对航线和飞行环境，完成其余飞前项目后，勾选“我已核对航线，并完成其余飞前检查”。如果 QGC 设置了强制飞前检查清单，也必须完成该清单。
@@ -36,6 +36,12 @@ cd C:\Users\amov_pometheus\Desktop\qgc-ai\build\Debug
 关闭或重开 AI 页面不会替换应用持有的请求；重新打开后需要重新勾选人工核对。卡片上的“已启动”是带时间戳的历史启动记录。**持续飞行监控、异常处置和飞行结束报告尚未接入。**
 
 模型新增 `get_mission_readiness` 和 `prepare_mission_execution` 两个工具：前者只读，后者仅准备确认卡。模型没有确认、解锁或启动工具。否定句、引用、说明性问题、附加日志及历史消息不能触发本地执行请求；例如“不要执行飞行航线”“怎么执行飞行航线？”不会生成可执行请求。
+
+## SITL 常见阻塞
+
+- **“No manual control input”**：先确认 PX4 的 `COM_RC_IN_MODE`。配置为 `1` 时，飞控需要 MAVLink 摇杆输入；可以在“应用设置 → 飞行视图 → 虚拟摇杆”启用，然后进入飞行视图，等待飞控实际收到输入。保持飞机在地面且未解锁，返回 AI 页面重新检查。启用开关本身不能代替飞控收到输入，也不要为通过检查直接禁用手动控制检查。
+- **当前任务序号不是 0**：查看航线证据或确认卡中的当前序号。上一趟已经完成、停在末尾时，重新上传并核对新航线，等待序号 0 后重新检查；AI 不会自动回拨序号或恢复旧任务。
+- **报告显示通过，聊天仍有“暂不能确认”**：聊天回复保存的是当次请求的结果，后续检查通过不会改写旧消息。以最新检查和当前确认卡为准，检查通过后重新发送“执行飞行航线”。若最新卡片仍提示结果失效，查看是否有模式、Home、航线、连接或遥测有效性变化，再重新检查。
 
 ## 需要验证的变化
 
@@ -60,10 +66,10 @@ cmd.exe /d /s /c '""D:\VS\BuildTools\VC\Auxiliary\Build\vcvars64.bat" && cmake -
 ```powershell
 $env:PATH = "D:\Qt\6.8.3\msvc2022_64\bin;" + $env:PATH
 $env:QGC_UNITTEST_OUTPUT = "C:\Users\amov_pometheus\Desktop\qgc-ai\build\test-results-mission-start"
-ctest --test-dir build/test -C Debug -R '^(PreflightCheckTest|FlightTaskServiceTest|AIDiagnosticControllerTest)$' --timeout 300 --output-on-failure
+ctest --test-dir build/test -C Debug -R '^(PreflightCheckTest|FlightTaskServiceTest|AIDiagnosticControllerTest)$' --timeout 600 --output-on-failure
 ```
 
-QtTest 详情保存在 `build/test-results-mission-start/qgc-unittest-*.txt`，界面截图也写入该目录。自动化覆盖检查规则、确认绑定与过期、点击时复核、重复确认、模式/解锁失败、ACK 与状态区分、启动中航线或 Home 改变、断连及页面重建。测试只连接 MockLink，不连接真实飞机；真实 PX4 SITL 的完整飞行仍需按上面的步骤验收。
+QtTest 详情保存在 `build/test-results-mission-start/qgc-unittest-*.txt`，界面截图也写入该目录。自动化覆盖检查规则、确认绑定与过期、点击时复核、重复确认、模式/解锁失败、ACK 与状态区分、启动中航线或 Home 改变、断连及页面重建。航线启动回归包含多次连接和超时场景，单组可能需要约 5 分钟，命令为每组保留 10 分钟上限。测试只连接 MockLink，不连接真实飞机；真实 PX4 SITL 的完整飞行仍需按上面的步骤验收。
 
 新增流程还应手动验证：
 
@@ -72,3 +78,4 @@ QtTest 详情保存在 `build/test-results-mission-start/qgc-unittest-*.txt`，�
 - 过期后重新发送指令：生成新的请求编号；连续点击确认不会重复解锁。
 - 模拟飞控拒绝解锁、没有模式回报、ACK 成功但没有状态回报：均不能显示已起飞。
 - 正常 SITL 航线：只有飞控回报飞行状态后才显示启动成功；飞机继续按已上传航线运行。
+- 带标准初始调速的 SITL 航线：第 0 项调速、第 1 项起飞，当前序号为 0 时可生成确认卡；详情正确显示调速和速度。修改调速参数会使原确认失效，当前序号已经是 1 时仍不可作为新任务启动。

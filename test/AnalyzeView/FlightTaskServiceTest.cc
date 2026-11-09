@@ -18,14 +18,15 @@
 #include <QtQuick/QQuickItem>
 #include <QtQuick/QQuickWindow>
 #include <QtTest/QTest>
+#include <limits>
 
 using namespace PreflightTestHelpers;
 
-bool FlightTaskServiceTest::_prepareReady(FlightTaskService &service)
+bool FlightTaskServiceTest::_prepareReady(FlightTaskService &service, bool withSpeedSetting)
 {
     if (!_vehicle || !_mockLink) return false;
     _mockLink->setBattery2VoltageAvailable(true);
-    if (!provideMissionRoute(_vehicle)) return false;
+    if (!provideMissionRoute(_vehicle, withSpeedSetting)) return false;
     // An upload can start asynchronous automatic collection. These cases test
     // explicit checks, so finish setup before collecting a fresh report.
     service._automaticCheckTimer.stop();
@@ -118,17 +119,21 @@ void FlightTaskServiceTest::_proposalInvalidation()
 void FlightTaskServiceTest::_proposalRequiresMissionStart_data()
 {
     QTest::addColumn<int>("index");
-    QTest::newRow("unknown") << -1;
-    QTest::newRow("resume") << 1;
-    QTest::newRow("end") << 2;
+    QTest::addColumn<bool>("withSpeedSetting");
+    QTest::newRow("unknown") << -1 << false;
+    QTest::newRow("resume") << 1 << false;
+    QTest::newRow("end") << 2 << false;
+    QTest::newRow("speed-prefix-resume-at-takeoff") << 1 << true;
+    QTest::newRow("speed-prefix-end") << 3 << true;
 }
 
 void FlightTaskServiceTest::_proposalRequiresMissionStart()
 {
     QFETCH(int, index);
+    QFETCH(bool, withSpeedSetting);
     _connectMockLink();
     FlightTaskService service;
-    QVERIFY2(_prepareReady(service), qPrintable(QJsonDocument(QJsonObject::fromVariantMap(service.missionReadiness())).toJson()));
+    QVERIFY2(_prepareReady(service, withSpeedSetting), qPrintable(QJsonDocument(QJsonObject::fromVariantMap(service.missionReadiness())).toJson()));
     if (index == -1) {
         QVERIFY(provideMissionRoute(_vehicle)); // Reupload resets the current index to unknown.
     } else {
@@ -144,6 +149,77 @@ void FlightTaskServiceTest::_proposalRequiresMissionStart()
     QCOMPARE(request.value("state").toString(), QStringLiteral("blocked"));
     QVERIFY(!request.value("reasons").toStringList().isEmpty());
     QCOMPARE(_mockLink->receivedMavCommandCount(MAV_CMD_COMPONENT_ARM_DISARM), 0);
+}
+
+void FlightTaskServiceTest::_missionSpeedPrefix_data()
+{
+    QTest::addColumn<QString>("change");
+    QTest::addColumn<bool>("accepted");
+    QTest::newRow("groundspeed") << QString() << true;
+    QTest::newRow("airspeed") << QStringLiteral("airspeed") << true;
+    for (const QString &change : {QStringLiteral("waypoint"), QStringLiteral("servo"), QStringLiteral("jump"),
+        QStringLiteral("zero"), QStringLiteral("negative"), QStringLiteral("nan"), QStringLiteral("infinite"),
+        QStringLiteral("speed-type"), QStringLiteral("fractional-type"), QStringLiteral("frame"),
+        QStringLiteral("pause"), QStringLiteral("throttle"), QStringLiteral("relative"),
+        QStringLiteral("unused-parameter"), QStringLiteral("waypoint-before-takeoff"), QStringLiteral("two-speed-settings")}) {
+        QTest::newRow(qPrintable(change)) << change << false;
+    }
+}
+
+void FlightTaskServiceTest::_missionSpeedPrefix()
+{
+    QFETCH(QString, change);
+    QFETCH(bool, accepted);
+    _connectMockLink();
+    FlightTaskService service;
+    QVERIFY2(_prepareReady(service, true), qPrintable(QJsonDocument(QJsonObject::fromVariantMap(service.missionReadiness())).toJson()));
+    const QList<MissionItem*> &items = _vehicle->missionManager()->missionItems();
+    MissionItem *speed = items.first();
+    if (change == "airspeed") speed->setParam1(0);
+    else if (change == "waypoint") speed->setCommand(MAV_CMD_NAV_WAYPOINT);
+    else if (change == "servo") speed->setCommand(MAV_CMD_DO_SET_SERVO);
+    else if (change == "jump") speed->setCommand(MAV_CMD_DO_JUMP);
+    else if (change == "zero") speed->setParam2(0);
+    else if (change == "negative") speed->setParam2(-1);
+    else if (change == "nan") speed->setParam2(std::numeric_limits<double>::quiet_NaN());
+    else if (change == "infinite") speed->setParam2(std::numeric_limits<double>::infinity());
+    else if (change == "speed-type") speed->setParam1(2);
+    else if (change == "fractional-type") speed->setParam1(0.5);
+    else if (change == "frame") speed->setFrame(MAV_FRAME_GLOBAL_RELATIVE_ALT);
+    else if (change == "pause") speed->setAutoContinue(false);
+    else if (change == "throttle") speed->setParam3(50);
+    else if (change == "relative") speed->setParam4(1);
+    else if (change == "unused-parameter") speed->setParam5(1);
+    else if (change == "waypoint-before-takeoff") {
+        items.at(1)->setCommand(MAV_CMD_NAV_WAYPOINT);
+        items.at(2)->setCommand(MAV_CMD_NAV_TAKEOFF);
+    } else if (change == "two-speed-settings") {
+        items.at(1)->setCommand(MAV_CMD_DO_CHANGE_SPEED);
+        items.at(1)->setFrame(MAV_FRAME_MISSION);
+        items.at(1)->setParam1(1);
+        items.at(1)->setParam2(5);
+        items.at(1)->setParam3(-1);
+        items.at(1)->setParam5(0);
+        items.at(1)->setParam6(0);
+        items.at(1)->setParam7(0);
+        items.at(2)->setCommand(MAV_CMD_NAV_TAKEOFF);
+    }
+    service.preflight()->startCheck();
+    QVERIFY(service.canConfirmMission());
+    const QVariantMap request = service.prepareMissionExecution(_vehicle);
+    QCOMPARE(request.value("state").toString(), accepted ? QStringLiteral("awaiting_confirmation") : QStringLiteral("blocked"));
+    if (accepted) {
+        QCOMPARE(request.value("mission").toMap().value("itemCount").toInt(), 4);
+        // Speed settings remain part of the route binding after a proposal.
+        speed->setParam2(6);
+        service.confirmMissionExecution(request.value("requestId").toString());
+        QCOMPARE(service.missionExecution().value("state").toString(), QStringLiteral("invalidated"));
+    } else {
+        QVERIFY(request.value("reasons").toStringList().contains(FlightTaskService::tr(
+            "The mission must start with an explicit takeoff, optionally preceded by one standard QGC speed setting. Verify and re-upload the route.")));
+    }
+    QCOMPARE(_mockLink->receivedMavCommandCount(MAV_CMD_COMPONENT_ARM_DISARM), 0);
+    QVERIFY(!_vehicle->armed());
 }
 
 void FlightTaskServiceTest::_confirmationRevalidates_data()
@@ -175,16 +251,21 @@ void FlightTaskServiceTest::_confirmationRevalidates()
 void FlightTaskServiceTest::_missionStartIsConfirmedByTelemetry_data()
 {
     QTest::addColumn<int>("currentIndex");
-    QTest::newRow("takeoff-item") << 0;
-    QTest::newRow("normal-mission-progress") << 1;
+    QTest::addColumn<bool>("withSpeedSetting");
+    QTest::newRow("takeoff-item") << 0 << false;
+    QTest::newRow("normal-mission-progress") << 1 << false;
+    QTest::newRow("speed-prefix") << 0 << true;
+    QTest::newRow("speed-prefix-takeoff") << 1 << true;
+    QTest::newRow("speed-prefix-waypoint") << 2 << true;
 }
 
 void FlightTaskServiceTest::_missionStartIsConfirmedByTelemetry()
 {
     QFETCH(int, currentIndex);
+    QFETCH(bool, withSpeedSetting);
     _connectMockLink();
     FlightTaskService service;
-    QVERIFY2(_prepareReady(service), qPrintable(QJsonDocument(QJsonObject::fromVariantMap(service.missionReadiness())).toJson()));
+    QVERIFY2(_prepareReady(service, withSpeedSetting), qPrintable(QJsonDocument(QJsonObject::fromVariantMap(service.missionReadiness())).toJson()));
     const QString id = service.prepareMissionExecution(_vehicle).value("requestId").toString();
     service.confirmMissionExecution(id);
     service.confirmMissionExecution(id);
@@ -364,7 +445,7 @@ void FlightTaskServiceTest::_missionPanelPersistenceAndLayout()
 {
     _connectMockLink();
     FlightTaskService service;
-    QVERIFY2(_prepareReady(service), qPrintable(QJsonDocument(QJsonObject::fromVariantMap(service.missionReadiness())).toJson()));
+    QVERIFY2(_prepareReady(service, true), qPrintable(QJsonDocument(QJsonObject::fromVariantMap(service.missionReadiness())).toJson()));
     const QVariantMap request = service.prepareMissionExecution(_vehicle);
     QCOMPARE(request.value("state").toString(), QStringLiteral("awaiting_confirmation"));
     QQmlEngine engine;

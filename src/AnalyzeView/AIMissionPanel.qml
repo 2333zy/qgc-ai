@@ -45,6 +45,7 @@ Rectangle {
         if (command === 16) return qsTr("Waypoint")
         if (command === 20) return qsTr("Return to launch")
         if (command === 21) return qsTr("Land")
+        if (command === 178) return qsTr("Change speed")
         return qsTr("Mission action %1").arg(command)
     }
 
@@ -125,6 +126,7 @@ Rectangle {
                         const coordinate = modelData.coordinate || {}
                         const title = qsTr("Item %1: %2").arg(modelData.sequenceNumber).arg(root.actionName(modelData.command))
                         if (modelData.command === 20) return title
+                        if (modelData.command === 178) return title + "\n" + qsTr("Speed %1 m/s").arg(modelData.parameters[1])
                         return title + "\n" + qsTr("%1, %2 | altitude %3 m (%4)")
                             .arg(coordinate.latitude).arg(coordinate.longitude).arg(coordinate.altitude)
                             .arg(root.altitudeReference(modelData.frame))

@@ -101,18 +101,23 @@ inline void provideCompleteBatteryTelemetry(Vehicle *vehicle)
     }
 }
 
-inline bool provideMissionRoute(Vehicle *vehicle)
+inline bool provideMissionRoute(Vehicle *vehicle, bool withSpeedSetting = false)
 {
     MissionManager *manager = vehicle->missionManager();
     // Use the normal upload protocol, including QGC's planned-home item.
     QList<MissionItem*> missionItems;
     missionItems.append(new MissionItem(0, MAV_CMD_NAV_WAYPOINT, MAV_FRAME_GLOBAL_RELATIVE_ALT,
         0, 0, 0, 0, 37.4219999, -122.0840575, 0, true, false, manager));
-    missionItems.append(new MissionItem(1, MAV_CMD_NAV_TAKEOFF, MAV_FRAME_GLOBAL_RELATIVE_ALT,
-        0, 0, 0, 0, 37.4219999, -122.0840575, 10, true, true, manager));
-    missionItems.append(new MissionItem(2, MAV_CMD_NAV_WAYPOINT, MAV_FRAME_GLOBAL_RELATIVE_ALT,
+    int sequence = 1;
+    if (withSpeedSetting) {
+        missionItems.append(new MissionItem(sequence++, MAV_CMD_DO_CHANGE_SPEED, MAV_FRAME_MISSION,
+            1, 5, -1, 0, 0, 0, 0, true, true, manager));
+    }
+    missionItems.append(new MissionItem(sequence++, MAV_CMD_NAV_TAKEOFF, MAV_FRAME_GLOBAL_RELATIVE_ALT,
+        0, 0, 0, 0, 37.4219999, -122.0840575, 10, true, !withSpeedSetting, manager));
+    missionItems.append(new MissionItem(sequence++, MAV_CMD_NAV_WAYPOINT, MAV_FRAME_GLOBAL_RELATIVE_ALT,
         0, 0, 0, 0, 37.4221, -122.0842, 20, true, false, manager));
-    missionItems.append(new MissionItem(3, MAV_CMD_NAV_RETURN_TO_LAUNCH, MAV_FRAME_GLOBAL_RELATIVE_ALT,
+    missionItems.append(new MissionItem(sequence++, MAV_CMD_NAV_RETURN_TO_LAUNCH, MAV_FRAME_GLOBAL_RELATIVE_ALT,
         0, 0, 0, 0, 0, 0, 0, true, false, manager));
     QSignalSpy completed(manager, &MissionManager::sendComplete);
     manager->writeMissionItems(missionItems);

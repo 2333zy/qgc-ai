@@ -19482,8 +19482,12 @@ ROTATION_NONE indicates component points in direction of flight.</source>
       <translation>飞行器、航线或飞前检查已变化，请重新申请确认。</translation>
     </message>
     <message>
-      <source>This trial requires mission item 0 to be the current item and an explicit takeoff action. Upload and verify a new ordinary mission.</source>
-      <translation>首版要求当前任务序号为 0，且第 0 项为明确的起飞动作。请上传并核对一条新的普通航线。</translation>
+      <source>A new mission must start at current item 0. Re-upload and verify the route; resuming a previous mission is not supported.</source>
+      <translation>新任务必须从当前序号 0 开始。请重新上传并核对航线；暂不支持恢复上一趟任务。</translation>
+    </message>
+    <message>
+      <source>The mission must start with an explicit takeoff, optionally preceded by one standard QGC speed setting. Verify and re-upload the route.</source>
+      <translation>航线必须以明确的起飞动作开始，起飞前允许有一项 QGC 标准调速设置。请核对并重新上传航线。</translation>
     </message>
     <message>
       <source>Mission confirmation expired. Request a new confirmation.</source>
@@ -19604,6 +19608,14 @@ ROTATION_NONE indicates component points in direction of flight.</source>
   </context>
   <context>
     <name>AIMissionPanel</name>
+    <message>
+      <source>Change speed</source>
+      <translation>调整速度</translation>
+    </message>
+    <message>
+      <source>Speed %1 m/s</source>
+      <translation>速度 %1 米/秒</translation>
+    </message>
     <message>
       <source>Takeoff</source>
       <translation>起飞</translation>
