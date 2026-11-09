@@ -19605,6 +19605,10 @@ ROTATION_NONE indicates component points in direction of flight.</source>
       <source>QGC requires an available remote-control signal for guided flight actions.</source>
       <translation>QGC 要求遥控信号可用后才能执行引导飞行动作。</translation>
     </message>
+    <message>
+      <source>A flight session could not be created. No flight command was sent.</source>
+      <translation>无法创建飞行会话，未发送飞行指令。</translation>
+    </message>
   </context>
   <context>
     <name>AIMissionPanel</name>
@@ -19705,6 +19709,46 @@ Confirmation expires: %2</source>
     <message>
       <source>Start confirmed at %1. Continuous flight monitoring is not yet available.</source>
       <translation>启动确认时间：%1。当前尚未接入持续飞行监控。</translation>
+    </message>
+  </context>
+  <context>
+    <name>AIFlightSessionPanel</name>
+    <message>
+      <source>Current flight</source>
+      <translation>本次飞行</translation>
+    </message>
+    <message>
+      <source>Aircraft %1 | session %2</source>
+      <translation>飞机 %1 | 飞行编号 %2</translation>
+    </message>
+    <message>
+      <source>Hide flight details</source>
+      <translation>收起飞行详情</translation>
+    </message>
+    <message>
+      <source>View flight details</source>
+      <translation>查看飞行详情</translation>
+    </message>
+    <message>
+      <source>Confirmed: %1
+Request: %2
+Preflight check: %3
+Route fingerprint: %4</source>
+      <translation>确认时间：%1
+请求编号：%2
+飞前检查：%3
+航线指纹：%4</translation>
+    </message>
+    <message>
+      <source>Flight sessions remain available when this page is closed, until QGC exits.</source>
+      <translation>关闭此页面后仍保留飞行会话，退出 QGC 后清除。</translation>
+    </message>
+  </context>
+  <context>
+    <name>FlightSessionService</name>
+    <message>
+      <source>Flight session created; waiting for takeoff confirmation.</source>
+      <translation>飞行会话已创建，等待起飞确认。</translation>
     </message>
   </context>
 </TS>

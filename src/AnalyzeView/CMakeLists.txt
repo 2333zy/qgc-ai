@@ -23,6 +23,8 @@ target_sources(${CMAKE_PROJECT_NAME}
         PreflightCheckController.h
         FlightTaskService.cc
         FlightTaskService.h
+        FlightSessionService.cc
+        FlightSessionService.h
         AIProviderPreset.cc
         AIProviderPreset.h
         PX4DiagnosticEvidence.cc
@@ -57,6 +59,7 @@ qt_add_qml_module(AnalyzeViewModule
         AIDiagnosticPage.qml
         AIPreflightPanel.qml
         AIMissionPanel.qml
+        AIFlightSessionPanel.qml
         AnalyzeView.qml
         GeoTagPage.qml
         LogDownloadPage.qml

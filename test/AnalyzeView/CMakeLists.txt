@@ -15,6 +15,8 @@ target_sources(${CMAKE_PROJECT_NAME}
         PreflightTestHelpers.h
         FlightTaskServiceTest.cc
         FlightTaskServiceTest.h
+        FlightSessionServiceTest.cc
+        FlightSessionServiceTest.h
         PX4LogParserTest.cc
         PX4LogParserTest.h
         # ULogParserTest.cc

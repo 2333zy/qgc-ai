@@ -246,6 +246,7 @@ void FlightTaskServiceTest::_confirmationRevalidates()
     QVERIFY(!service._missionStartInProgress());
     QCOMPARE(_vehicle->flightMode(), oldMode);
     QCOMPARE(_mockLink->receivedMavCommandCount(MAV_CMD_COMPONENT_ARM_DISARM), 0);
+    QVERIFY(service.sessions()->currentSession().isEmpty());
 }
 
 void FlightTaskServiceTest::_missionStartIsConfirmedByTelemetry_data()

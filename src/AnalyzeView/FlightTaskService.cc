@@ -45,6 +45,7 @@ bool isQgcSpeedSetting(const QJsonObject &item)
 FlightTaskService::FlightTaskService(QObject *parent)
     : QObject(parent)
     , _preflight(this)
+    , _sessions(this)
 {
     connect(&_preflight, &PreflightCheckController::missionReadinessChanged, this, &FlightTaskService::missionReadinessChanged);
     connect(&_preflight, &PreflightCheckController::missionReadinessChanged, this, &FlightTaskService::_refreshMissionExecution);
@@ -266,6 +267,7 @@ void FlightTaskService::_setMissionState(const QString &state, const QString &te
     _missionExecution.insert(QStringLiteral("reasons"), reasons);
     if (state == QStringLiteral("awaiting_confirmation") || _missionStartInProgress()) _missionTimer.start();
     else _missionTimer.stop();
+    _sessions.updateStartup(_missionExecution.value(QStringLiteral("requestId")).toString(), state, text);
     emit missionExecutionChanged();
 }
 
@@ -298,6 +300,15 @@ void FlightTaskService::confirmMissionExecution(const QString &requestId)
     _stepAge.start();
     // Consume confirmation before invoking any vehicle API. It cannot be clicked twice.
     _missionExecution.insert(QStringLiteral("confirmedAtUtc"), QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs));
+    // Session notifications can synchronously re-enter the confirmation handler.
+    _missionExecution.insert(QStringLiteral("state"), QStringLiteral("setting_mode"));
+    const QString flightId = _sessions.beginSession(_missionVehicle, _missionExecution, _requestedReadiness,
+                                                   _preflight.report(), _missionSnapshot);
+    if (flightId.isEmpty()) {
+        _setMissionState(QStringLiteral("failed"), tr("A flight session could not be created. No flight command was sent."));
+        return;
+    }
+    _missionExecution.insert(QStringLiteral("flightId"), flightId);
     _setMissionState(QStringLiteral("setting_mode"), tr("Requesting mission mode; waiting for flight-controller telemetry."));
     _preflight._invalidate(tr("Mission start was requested. Run a new check before another attempt."));
     if (!_missionStartInProgress() || !_missionVehicle) return;

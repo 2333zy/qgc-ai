@@ -189,6 +189,7 @@ AnalyzePage {
                     spacing: ScreenTools.defaultFontPixelHeight * 0.5
 
                     AIMissionPanel { Layout.fillWidth: true }
+                    AIFlightSessionPanel { Layout.fillWidth: true }
                     AIPreflightPanel { Layout.fillWidth: true }
                 }
             }
