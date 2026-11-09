@@ -18981,6 +18981,13 @@ ROTATION_NONE indicates component points in direction of flight.</source>
   </context>
   <context>
     <name>PreflightCheckEngine</name>
+    <message><source>Flight-controller Home point</source><translation>飞控上报的 Home 点</translation></message>
+    <message><source>The Home point is not an aircraft-reported Home point for the current vehicle.</source><translation>该 Home 点并非当前飞行器实际报告的 Home 点。</translation></message>
+    <message><source>A valid flight-controller Home point has not been received for this connection.</source><translation>当前连接尚未收到有效的飞控 Home 点。</translation></message>
+    <message><source>The cached Home point differs from the last flight-controller report.</source><translation>缓存的 Home 点与飞控最后上报的位置不一致。</translation></message>
+    <message><source>Home point</source><translation>Home 点</translation></message>
+    <message><source>A valid aircraft-reported Home point with altitude is required for this connection.</source><translation>当前连接需要飞行器实际报告的有效 Home 点及其高度。</translation></message>
+    <message><source>Wait for the flight controller to report its Home point, verify it on the map, and run the check again.</source><translation>等待飞控上报 Home 点，在地图上核对位置后重新检查。</translation></message>
     <message><source>%1, %2; AMSL %3 m</source><translation>%1，%2；海拔 %3 米</translation></message>
     <message><source>Aircraft position</source><translation>飞行器位置</translation></message>
     <message><source>GPS fix type</source><translation>GPS 定位类型</translation></message>
@@ -19284,6 +19291,7 @@ ROTATION_NONE indicates component points in direction of flight.</source>
   </context>
   <context>
     <name>PreflightCheckController</name>
+    <message><source>The Home point changed. Run the check again.</source><translation>Home 点已变化，请重新检查。</translation></message>
     <message>
       <source>The trial threshold changed. Run the check again.</source>
       <translation>试用电量门槛已修改，请重新检查。</translation>
@@ -19335,6 +19343,7 @@ ROTATION_NONE indicates component points in direction of flight.</source>
   </context>
   <context>
     <name>AIPreflightPanel</name>
+    <message><source>Home received: %1; valid for this connection.</source><translation>Home 点接收时间：%1；按当前连接的缓存状态判断有效性。</translation></message>
     <message>
       <source>Received: %1; age at check: %2 ms</source>
       <translation>接收时间：%1；检查时数据年龄：%2 毫秒</translation>
@@ -19372,8 +19381,8 @@ ROTATION_NONE indicates component points in direction of flight.</source>
       <translation>试用最低电量（%）</translation>
     </message>
     <message>
-      <source>Trial profile: battery, positioning, mission route, and flight-controller health. Other preflight and manual checks remain required. Pack voltage is checked for valid data; no voltage threshold is configured.</source>
-      <translation>试用规则覆盖电池、定位、任务航线和飞控健康，其他飞前项目及人工检查仍需完成。整包电压仅核查数据有效性，尚未配置电压门槛。</translation>
+      <source>Trial profile: battery, positioning, Home point, mission route, and flight-controller health. Other preflight and manual checks remain required. Pack voltage is checked for valid data; no voltage threshold is configured.</source>
+      <translation>试用规则覆盖电池、定位、Home 点、任务航线和飞控健康，其他飞前项目及人工检查仍需完成。整包电压仅核查数据有效性，尚未配置电压门槛。</translation>
     </message>
     <message>
       <source>%1 — passed %2, warnings %3, blocked %4, incomplete %5</source>

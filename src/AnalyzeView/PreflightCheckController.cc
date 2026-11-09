@@ -68,6 +68,9 @@ void PreflightCheckController::_bindVehicle(Vehicle *vehicle)
         _vehicleConnections.append(connect(vehicle, &Vehicle::armedChanged, this, stateChanged));
         _vehicleConnections.append(connect(vehicle, &Vehicle::flyingChanged, this, stateChanged));
         _vehicleConnections.append(connect(vehicle, &Vehicle::flightModeChanged, this, stateChanged));
+        _vehicleConnections.append(connect(vehicle, &Vehicle::homePositionChanged, this, [this] {
+            _invalidate(tr("The Home point changed. Run the check again."));
+        }));
         _vehicleConnections.append(connect(vehicle->missionManager(), &MissionManager::inProgressChanged, this, [this](bool inProgress) {
             if (inProgress) _invalidate(tr("The mission route changed or started synchronizing. Run the check again."));
         }));

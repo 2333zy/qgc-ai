@@ -224,6 +224,22 @@ QJsonObject AIDiagnosticContextBuilder::buildPreflightSnapshot(Vehicle *vehicle)
     snapshot.insert(QStringLiteral("linkStatus"), buildLinkStatus(vehicle));
     snapshot.insert(QStringLiteral("healthAndArmingCheckReport"), buildHealthAndArmingCheckReport(vehicle));
     const qint64 positionAge = vehicle->coordinateAgeMsecs();
+    const bool homeReceived = vehicle->homePositionReceivedAt().isValid();
+    snapshot.insert(QStringLiteral("home"), QJsonObject{
+        {QStringLiteral("source"), QStringLiteral("MAVLink HOME_POSITION")},
+        {QStringLiteral("vehicleId"), vehicle->id()},
+        {QStringLiteral("matchesVehicleHome"), vehicle->reportedHomePosition() == vehicle->homePosition()},
+        {QStringLiteral("coordinate"), QJsonObject{
+            {QStringLiteral("available"), homeReceived},
+            {QStringLiteral("valueValid"), vehicle->reportedHomePosition().isValid()},
+            {QStringLiteral("rawValue"), _coordinateToJson(vehicle->reportedHomePosition())},
+            {QStringLiteral("freshness"), QJsonObject{
+                {QStringLiteral("state"), homeReceived ? QStringLiteral("connection_state") : QStringLiteral("missing")},
+                {QStringLiteral("receivedAtUtc"), homeReceived ? QJsonValue(vehicle->homePositionReceivedAt().toString(Qt::ISODateWithMs)) : QJsonValue(QJsonValue::Null)},
+                {QStringLiteral("semantics"), QStringLiteral("Flight-controller home received in this connection; retained until replaced or the connection is lost.")}
+            }}
+        }}
+    });
     snapshot.insert(QStringLiteral("position"), QJsonObject{
         {QStringLiteral("source"), vehicle->coordinateSource()},
         {QStringLiteral("coordinate"), QJsonObject{

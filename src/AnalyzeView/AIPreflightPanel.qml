@@ -28,6 +28,9 @@ ColumnLayout {
 
     function evidenceTime(value) {
         const freshness = value.freshness || {}
+        if (freshness.state === "connection_state") {
+            return qsTr("Home received: %1; valid for this connection.").arg(freshness.receivedAtUtc)
+        }
         if (freshness.receivedAtUtc) {
             return qsTr("Received: %1; age at check: %2 ms").arg(freshness.receivedAtUtc).arg(freshness.ageMs)
         }
@@ -85,7 +88,7 @@ ColumnLayout {
 
     QGCLabel {
         Layout.fillWidth: true
-        text: qsTr("Trial profile: battery, positioning, mission route, and flight-controller health. Other preflight and manual checks remain required. Pack voltage is checked for valid data; no voltage threshold is configured.")
+        text: qsTr("Trial profile: battery, positioning, Home point, mission route, and flight-controller health. Other preflight and manual checks remain required. Pack voltage is checked for valid data; no voltage threshold is configured.")
         wrapMode: Text.WordWrap
         font.pointSize: ScreenTools.smallFontPointSize
     }

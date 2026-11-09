@@ -473,6 +473,8 @@ public:
     QDateTime coordinateReceivedAt() const { return _coordinateReceivedAt; }
     qint64 coordinateAgeMsecs() const { return _coordinateAge.isValid() ? _coordinateAge.elapsed() : -1; }
     QString coordinateSource() const { return _coordinateSource; }
+    QGeoCoordinate reportedHomePosition() const { return _reportedHomePosition; }
+    QDateTime homePositionReceivedAt() const { return _homePositionReceivedAt; }
 
     bool armed              () const{ return _armed; }
     void setArmed           (bool armed, bool showError);
@@ -1028,6 +1030,8 @@ private:
     QElapsedTimer   _coordinateAge;
     QString         _coordinateSource;
     QGeoCoordinate  _homePosition;
+    QGeoCoordinate  _reportedHomePosition;
+    QDateTime       _homePositionReceivedAt;
     QGeoCoordinate  _armedPosition;
 
     qreal           _initialGCSPressure = 0.;

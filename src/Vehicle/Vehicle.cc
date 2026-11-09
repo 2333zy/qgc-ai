@@ -290,6 +290,7 @@ void Vehicle::_commonInit()
     connect(_vehicleLinkManager, &VehicleLinkManager::communicationLostChanged, this, [this](bool lost) {
         if (!lost) return;
         _coordinateAge.invalidate();
+        _homePositionReceivedAt = QDateTime();
         _missionManager->invalidateMissionSync();
         _healthAndArmingCheckReport.invalidate();
         for (const QSharedPointer<EventHandler> &handler : std::as_const(_events)) {
@@ -298,6 +299,7 @@ void Vehicle::_commonInit()
     });
     connect(_vehicleLinkManager, &VehicleLinkManager::allLinksRemoved, this, [this] {
         _coordinateAge.invalidate();
+        _homePositionReceivedAt = QDateTime();
         _missionManager->invalidateMissionSync();
         _healthAndArmingCheckReport.invalidate();
         for (const QSharedPointer<EventHandler> &handler : std::as_const(_events)) {
@@ -1140,6 +1142,10 @@ void Vehicle::_handleHomePosition(mavlink_message_t& message)
     QGeoCoordinate newHomePosition (homePos.latitude / 10000000.0,
                                     homePos.longitude / 10000000.0,
                                     homePos.altitude / 1000.0);
+    if (message.compid == _defaultComponentId) {
+        _reportedHomePosition = newHomePosition;
+        _homePositionReceivedAt = QDateTime::currentDateTimeUtc();
+    }
     _setHomePosition(newHomePosition);
 }
 

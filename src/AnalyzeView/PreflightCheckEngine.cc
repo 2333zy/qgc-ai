@@ -196,6 +196,32 @@ QJsonObject positionItem(const QJsonObject &snapshot, const PreflightCheckEngine
                 PreflightCheckEngine::tr("Check GPS reception and position telemetry, wait for a usable fix, and run the check again."));
 }
 
+QJsonObject homeItem(const QJsonObject &snapshot, const QString &prerequisite)
+{
+    const QJsonObject home = snapshot.value(QStringLiteral("home")).toObject();
+    const QJsonObject coordinate = home.value(QStringLiteral("coordinate")).toObject();
+    QStringList blocks, missing, warnings;
+    QJsonArray values{coordinateEvidence(PreflightCheckEngine::tr("Flight-controller Home point"),
+        home.value(QStringLiteral("source")).toString(), coordinate)};
+    if (!prerequisite.isEmpty()) {
+        missing.append(prerequisite);
+    } else if (!home.value(QStringLiteral("vehicleId")).isDouble()
+               || home.value(QStringLiteral("vehicleId")) != snapshot.value(QStringLiteral("core")).toObject().value(QStringLiteral("vehicleId"))
+               || home.value(QStringLiteral("source")).toString() != QStringLiteral("MAVLink HOME_POSITION")) {
+        missing.append(PreflightCheckEngine::tr("The Home point is not an aircraft-reported Home point for the current vehicle."));
+    } else if (!coordinate.value(QStringLiteral("available")).toBool() || !coordinate.value(QStringLiteral("valueValid")).toBool()
+               || !validCoordinate(coordinate.value(QStringLiteral("rawValue")).toObject())
+               || coordinate.value(QStringLiteral("freshness")).toObject().value(QStringLiteral("state")).toString() != QStringLiteral("connection_state")) {
+        missing.append(PreflightCheckEngine::tr("A valid flight-controller Home point has not been received for this connection."));
+    } else if (!home.value(QStringLiteral("matchesVehicleHome")).toBool()) {
+        missing.append(PreflightCheckEngine::tr("The cached Home point differs from the last flight-controller report."));
+    }
+    return item(QStringLiteral("home"), PreflightCheckEngine::tr("Home point"),
+                PreflightCheckEngine::tr("A valid aircraft-reported Home point with altitude is required for this connection."),
+                values, blocks, missing, warnings,
+                PreflightCheckEngine::tr("Wait for the flight controller to report its Home point, verify it on the map, and run the check again."));
+}
+
 QJsonObject healthItem(const QJsonObject &snapshot, const QString &prerequisite)
 {
     const QJsonObject report = snapshot.value(QStringLiteral("healthAndArmingCheckReport")).toObject();
@@ -362,6 +388,7 @@ QJsonObject PreflightCheckEngine::evaluate(const QJsonObject &snapshot, const Pr
                           QStringList(), PreflightCheckEngine::tr("Check the battery connection and wait for battery telemetry, then run the check again.")));
     }
     items.append(positionItem(snapshot, profile, prerequisite));
+    items.append(homeItem(snapshot, prerequisite));
     items.append(missionItem(snapshot, prerequisite));
     items.append(healthItem(snapshot, prerequisite));
 
@@ -385,7 +412,7 @@ QJsonObject PreflightCheckEngine::evaluate(const QJsonObject &snapshot, const Pr
         {QStringLiteral("profile"), QJsonObject{{QStringLiteral("id"), profile.id}, {QStringLiteral("version"), profile.version},
             {QStringLiteral("trial"), true}, {QStringLiteral("minimumBatteryPercent"), profile.minimumBatteryPercent},
             {QStringLiteral("maximumTelemetryAgeMs"), profile.maximumTelemetryAgeMs}, {QStringLiteral("packVoltageThresholdEnabled"), false}}},
-        {QStringLiteral("scope"), QJsonObject{{QStringLiteral("coveredChecks"), QJsonArray{QStringLiteral("battery"), QStringLiteral("position"), QStringLiteral("mission"), QStringLiteral("health")}},
+        {QStringLiteral("scope"), QJsonObject{{QStringLiteral("coveredChecks"), QJsonArray{QStringLiteral("battery"), QStringLiteral("position"), QStringLiteral("home"), QStringLiteral("mission"), QStringLiteral("health")}},
             {QStringLiteral("completePreflight"), false}}},
         {QStringLiteral("summary"), QJsonObject{{QStringLiteral("status"), status}, {QStringLiteral("statusText"), statusText(status)},
             {QStringLiteral("passedCount"), passed}, {QStringLiteral("warningCount"), warning}, {QStringLiteral("blockedCount"), blocked},

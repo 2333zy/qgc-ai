@@ -15,6 +15,9 @@ private slots:
     void _positionChecks_data();
     void _positionChecks();
     void _positionSnapshotAdapter();
+    void _homeChecks_data();
+    void _homeChecks();
+    void _homeSnapshotAdapter();
     void _missionRoute();
     void _prerequisites();
     void _multipleBatteriesAndIncompleteEvidence();
