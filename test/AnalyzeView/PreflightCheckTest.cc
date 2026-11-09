@@ -9,6 +9,8 @@
 #include "VehicleBatteryFactGroup.h"
 #include "QmlObjectListModel.h"
 #include "QGCPalette.h"
+#include "FlightTaskService.h"
+#include "QGCApplication.h"
 
 #include <QtCore/QDateTime>
 #include <QtCore/QJsonArray>
@@ -440,8 +442,9 @@ void PreflightCheckTest::_panelLoadsAndDisplaysEvidence()
     QVERIFY2(panel, qPrintable(component.errorString()));
     QQuickItem *visual = qobject_cast<QQuickItem*>(panel.data());
     QVERIFY(visual);
-    PreflightCheckController *controller = panel->findChild<PreflightCheckController*>(QStringLiteral("localPreflightController"));
+    PreflightCheckController *controller = qgcApp()->flightTaskService()->preflight();
     QVERIFY(controller);
+    QCOMPARE(qvariant_cast<QObject*>(panel->property("localController")), controller);
     controller->_bindVehicle(nullptr);
     QObject *button = panel->findChild<QObject*>(QStringLiteral("runLocalPreflightButton"));
     QVERIFY(button);
@@ -461,6 +464,14 @@ void PreflightCheckTest::_panelLoadsAndDisplaysEvidence()
     window.resize(720, qCeil(visual->implicitHeight()));
     window.show();
     QTest::qWait(150);
+    // Recreating a page must reuse the same report and profile.
+    {
+        QScopedPointer<QObject> anotherPanel(component.create());
+        QVERIFY2(anotherPanel, qPrintable(component.errorString()));
+        QCOMPARE(qvariant_cast<QObject*>(anotherPanel->property("localController")), controller);
+        QVERIFY(anotherPanel->property("hasReport").toBool());
+    }
+    QVERIFY(panel->property("hasReport").toBool());
     const auto findItems = [](QQuickItem *parent, const auto &self) -> QList<QObject*> {
         QList<QObject*> matches;
         for (QQuickItem *child : parent->childItems()) {

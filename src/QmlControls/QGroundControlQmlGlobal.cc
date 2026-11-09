@@ -10,6 +10,7 @@
 #include "QGroundControlQmlGlobal.h"
 
 #include "QGCApplication.h"
+#include "FlightTaskService.h"
 #include "QGCCorePlugin.h"
 #include "LinkManager.h"
 #include "MAVLinkProtocol.h"
@@ -105,6 +106,11 @@ void QGroundControlQmlGlobal::registerQmlTypes()
 
     qmlRegisterSingletonType<QGroundControlQmlGlobal>   ("QGroundControl",                       1, 0, "QGroundControl",         qgroundcontrolQmlGlobalSingletonFactory);
     qmlRegisterSingletonType<ScreenToolsController>     ("QGroundControl.ScreenToolsController", 1, 0, "ScreenToolsController",  screenToolsControllerSingletonFactory);
+}
+
+FlightTaskService *QGroundControlQmlGlobal::flightTaskService()
+{
+    return qgcApp()->flightTaskService();
 }
 
 QGroundControlQmlGlobal::QGroundControlQmlGlobal(QObject *parent)

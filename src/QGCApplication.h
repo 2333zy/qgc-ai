@@ -25,6 +25,7 @@ class QEvent;
 class QPostEventList;
 class QMetaMethod;
 class QMetaObject;
+class FlightTaskService;
 
 #if defined(qApp)
 #undef qApp
@@ -91,6 +92,7 @@ public:
     /// Perform initialize which is common to both normal application running and unit tests.
     void init();
     void shutdown();
+    FlightTaskService *flightTaskService();
 
     /// Although public, these methods are internal and should only be called by UnitTest code
     QQmlApplicationEngine *qmlAppEngine() const { return _qmlAppEngine; }
@@ -157,6 +159,7 @@ private:
     bool _showErrorsInToolbar = false;
     QElapsedTimer _msecsElapsedTime;
     bool _videoManagerInitialized = false;
+    FlightTaskService *_flightTaskService = nullptr;
 
     QList<QPair<QString /* title */, QString /* message */>> _delayedAppMessages;
 

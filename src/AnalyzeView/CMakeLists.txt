@@ -21,6 +21,8 @@ target_sources(${CMAKE_PROJECT_NAME}
         PreflightCheckEngine.h
         PreflightCheckController.cc
         PreflightCheckController.h
+        FlightTaskService.cc
+        FlightTaskService.h
         AIProviderPreset.cc
         AIProviderPreset.h
         PX4DiagnosticEvidence.cc

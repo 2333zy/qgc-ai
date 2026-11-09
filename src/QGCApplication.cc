@@ -51,6 +51,7 @@
 #include "MAVLinkChartController.h"
 #include "AIDiagnosticController.h"
 #include "PreflightCheckController.h"
+#include "FlightTaskService.h"
 #include "MAVLinkConsoleController.h"
 #include "MAVLinkProtocol.h"
 #include "MissionManager.h"
@@ -294,7 +295,8 @@ void QGCApplication::init()
     qmlRegisterType<GeoTagController>("QGroundControl.Controllers", 1, 0, "GeoTagController");
     qmlRegisterType<LogDownloadController>("QGroundControl.Controllers", 1, 0, "LogDownloadController");
     qmlRegisterType<AIDiagnosticController>("QGroundControl.Controllers", 1, 0, "AIDiagnosticController");
-    qmlRegisterType<PreflightCheckController>("QGroundControl.Controllers", 1, 0, "PreflightCheckController");
+    qmlRegisterUncreatableType<PreflightCheckController>("QGroundControl.Controllers", 1, 0, "PreflightCheckController", "Owned by FlightTaskService");
+    qmlRegisterUncreatableType<FlightTaskService>("QGroundControl.Controllers", 1, 0, "FlightTaskService", "Owned by the application");
     qmlRegisterType<MAVLinkConsoleController>("QGroundControl.Controllers", 1, 0, "MAVLinkConsoleController");
 
 
@@ -351,6 +353,7 @@ void QGCApplication::_initForNormalAppBoot()
     QGCCorePlugin::instance()->init();
     MAVLinkProtocol::instance()->init();
     MultiVehicleManager::instance()->init();
+    flightTaskService();
     _qmlAppEngine = QGCCorePlugin::instance()->createQmlApplicationEngine(this);
     QObject::connect(_qmlAppEngine, &QQmlApplicationEngine::objectCreationFailed, this, QCoreApplication::quit, Qt::QueuedConnection);
     QGCCorePlugin::instance()->createRootWindow(_qmlAppEngine);
@@ -749,6 +752,12 @@ bool QGCApplication::event(QEvent *e)
 QGCImageProvider *QGCApplication::qgcImageProvider()
 {
     return dynamic_cast<QGCImageProvider*>(_qmlAppEngine->imageProvider(_qgcImageProviderId));
+}
+
+FlightTaskService *QGCApplication::flightTaskService()
+{
+    if (!_flightTaskService) _flightTaskService = new FlightTaskService(this);
+    return _flightTaskService;
 }
 
 void QGCApplication::shutdown()

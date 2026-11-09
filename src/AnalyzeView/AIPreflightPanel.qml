@@ -2,6 +2,7 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 
+import QGroundControl
 import QGroundControl.Controls
 import QGroundControl.Controllers
 import QGroundControl.Palette
@@ -15,10 +16,7 @@ ColumnLayout {
     readonly property var report: localController.report
     readonly property bool hasReport: !!report.checkId
 
-    PreflightCheckController {
-        id: localController
-        objectName: "localPreflightController"
-    }
+    readonly property var localController: QGroundControl.flightTaskService.preflight
 
     QGCPalette { id: panelPalette }
 
