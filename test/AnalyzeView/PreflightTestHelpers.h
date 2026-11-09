@@ -39,13 +39,13 @@ inline bool providePositionTelemetry(Vehicle *vehicle, MockLink *link)
     return receiveTelemetry(vehicle, link, message);
 }
 
-inline bool provideHomeTelemetry(Vehicle *vehicle, MockLink *link, int latitude = 374219999)
+inline bool provideHomeTelemetry(Vehicle *vehicle, MockLink *link, int latitude = 374219999, int longitude = -1220840575, int altitude = 100000)
 {
     mavlink_message_t message{};
     mavlink_home_position_t home{};
     home.latitude = latitude;
-    home.longitude = -1220840575;
-    home.altitude = 100000;
+    home.longitude = longitude;
+    home.altitude = altitude;
     mavlink_msg_home_position_encode(vehicle->id(), MAV_COMP_ID_AUTOPILOT1, &message, &home);
     return receiveTelemetry(vehicle, link, message);
 }

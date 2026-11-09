@@ -3,27 +3,41 @@
 #include "FlightTaskService.h"
 #include "PreflightTestHelpers.h"
 #include "VehicleLinkManager.h"
+#include "AppSettings.h"
+#include "SettingsManager.h"
+#include <QtCore/QScopeGuard>
 
+#include <QtCore/QJsonDocument>
 #include <QtTest/QTest>
 
 using namespace PreflightTestHelpers;
 
-void FlightTaskServiceTest::_prepareReady(FlightTaskService &service)
+bool FlightTaskServiceTest::_prepareReady(FlightTaskService &service)
 {
-    QVERIFY(provideMissionRoute(_vehicle));
+    if (!_vehicle || !_mockLink) return false;
+    _mockLink->setBattery2VoltageAvailable(true);
+    if (!provideMissionRoute(_vehicle)) return false;
+    // An upload can start asynchronous automatic collection. These cases test
+    // explicit checks, so finish setup before collecting a fresh report.
+    service._automaticCheckTimer.stop();
+    service.preflight()->cancel();
     mavlink_message_t message{};
     mavlink_mission_current_t current{};
     current.seq = 0;
     mavlink_msg_mission_current_encode(_vehicle->id(), MAV_COMP_ID_AUTOPILOT1, &message, &current);
-    QVERIFY(receiveTelemetry(_vehicle, _mockLink, message));
+    if (!receiveTelemetry(_vehicle, _mockLink, message)) return false;
     provideCompleteBatteryTelemetry(_vehicle);
-    QVERIFY(providePositionTelemetry(_vehicle, _mockLink));
-    QVERIFY(provideHomeTelemetry(_vehicle, _mockLink));
+    if (!providePositionTelemetry(_vehicle, _mockLink)) return false;
+    // MockLink offsets each aircraft's Home by its system ID. Match its real
+    // repeated reports so a subsequent heartbeat cannot hide a Home mismatch.
+    const double offset = (_vehicle->id() - 128) * 0.0001;
+    if (!provideHomeTelemetry(_vehicle, _mockLink, static_cast<int>((47.397 + offset) * 1e7),
+        static_cast<int>((8.5455 + offset) * 1e7), static_cast<int>(488.056 * 1000))) return false;
     _vehicle->healthAndArmingCheckReport()->setModeGroups(1, 2);
     _vehicle->healthAndArmingCheckReport()->update(MAV_COMP_ID_AUTOPILOT1, permissionResults(true), 0);
     service.preflight()->startCheck();
-    QVERIFY(service.canConfirmMission());
     _mockLink->clearReceivedMavCommandCounts();
+    return service.canConfirmMission();
 }
 
 void FlightTaskServiceTest::_proposalRequiresReadiness()
@@ -42,7 +56,7 @@ void FlightTaskServiceTest::_proposalBindingAndCancellation()
 {
     _connectMockLink();
     FlightTaskService service;
-    _prepareReady(service);
+    QVERIFY2(_prepareReady(service), qPrintable(QJsonDocument(QJsonObject::fromVariantMap(service.missionReadiness())).toJson()));
     const QVariantMap request = service.prepareMissionExecution(_vehicle);
     QCOMPARE(request.value("state").toString(), QStringLiteral("awaiting_confirmation"));
     QVERIFY(!request.value("requestId").toString().isEmpty());
@@ -75,7 +89,7 @@ void FlightTaskServiceTest::_proposalInvalidation()
     QFETCH(QString, change);
     _connectMockLink();
     FlightTaskService service;
-    _prepareReady(service);
+    QVERIFY2(_prepareReady(service), qPrintable(QJsonDocument(QJsonObject::fromVariantMap(service.missionReadiness())).toJson()));
     const QVariantMap original = service.prepareMissionExecution(_vehicle);
     QCOMPARE(original.value("state").toString(), QStringLiteral("awaiting_confirmation"));
     if (change == "expiry") service._confirmationTimeoutMs = 0;
@@ -105,7 +119,7 @@ void FlightTaskServiceTest::_proposalRequiresMissionStart()
     QFETCH(int, index);
     _connectMockLink();
     FlightTaskService service;
-    _prepareReady(service);
+    QVERIFY2(_prepareReady(service), qPrintable(QJsonDocument(QJsonObject::fromVariantMap(service.missionReadiness())).toJson()));
     if (index == -1) {
         QVERIFY(provideMissionRoute(_vehicle)); // Reupload resets the current index to unknown.
     } else {
@@ -121,4 +135,196 @@ void FlightTaskServiceTest::_proposalRequiresMissionStart()
     QCOMPARE(request.value("state").toString(), QStringLiteral("blocked"));
     QVERIFY(!request.value("reasons").toStringList().isEmpty());
     QCOMPARE(_mockLink->receivedMavCommandCount(MAV_CMD_COMPONENT_ARM_DISARM), 0);
+}
+
+void FlightTaskServiceTest::_confirmationRevalidates_data()
+{
+    QTest::addColumn<QString>("change");
+    for (const QString &change : {QStringLiteral("expiry"), QStringLiteral("route"), QStringLiteral("wrong-id"), QStringLiteral("cancel")}) {
+        QTest::newRow(qPrintable(change)) << change;
+    }
+}
+
+void FlightTaskServiceTest::_confirmationRevalidates()
+{
+    QFETCH(QString, change);
+    _connectMockLink();
+    FlightTaskService service;
+    QVERIFY2(_prepareReady(service), qPrintable(QJsonDocument(QJsonObject::fromVariantMap(service.missionReadiness())).toJson()));
+    const QString id = service.prepareMissionExecution(_vehicle).value("requestId").toString();
+    if (change == "expiry") service._confirmationTimeoutMs = 0;
+    else if (change == "route") _vehicle->missionManager()->missionItems().at(1)->setParam7(80); // No queued UI refresh.
+    else if (change == "cancel") service.cancelMissionExecution(id);
+    const QString oldMode = _vehicle->flightMode();
+    service.confirmMissionExecution(change == "wrong-id" ? QStringLiteral("stale-card") : id);
+    QTest::qWait(150);
+    QVERIFY(!service._missionStartInProgress());
+    QCOMPARE(_vehicle->flightMode(), oldMode);
+    QCOMPARE(_mockLink->receivedMavCommandCount(MAV_CMD_COMPONENT_ARM_DISARM), 0);
+}
+
+void FlightTaskServiceTest::_missionStartIsConfirmedByTelemetry_data()
+{
+    QTest::addColumn<int>("currentIndex");
+    QTest::newRow("takeoff-item") << 0;
+    QTest::newRow("normal-mission-progress") << 1;
+}
+
+void FlightTaskServiceTest::_missionStartIsConfirmedByTelemetry()
+{
+    QFETCH(int, currentIndex);
+    _connectMockLink();
+    FlightTaskService service;
+    QVERIFY2(_prepareReady(service), qPrintable(QJsonDocument(QJsonObject::fromVariantMap(service.missionReadiness())).toJson()));
+    const QString id = service.prepareMissionExecution(_vehicle).value("requestId").toString();
+    service.confirmMissionExecution(id);
+    service.confirmMissionExecution(id);
+    QTRY_COMPARE_WITH_TIMEOUT(service.missionExecution().value("state").toString(), QStringLiteral("waiting_takeoff"), 5000);
+    QVERIFY(_vehicle->armed());
+    QCOMPARE(_vehicle->flightMode(), _vehicle->missionFlightMode());
+    QCOMPARE(_mockLink->receivedMavCommandCount(MAV_CMD_COMPONENT_ARM_DISARM), 1);
+    service.confirmMissionExecution(id);
+    QCOMPARE(service.prepareMissionExecution(_vehicle).value("requestId").toString(), id);
+    service.cancelMissionExecution(id); // Once dispatched, this is not a flight abort command.
+    QCOMPARE(service.missionExecution().value("state").toString(), QStringLiteral("waiting_takeoff"));
+    mavlink_message_t message{};
+    mavlink_mission_current_t current{};
+    current.seq = currentIndex;
+    mavlink_msg_mission_current_encode(_vehicle->id(), MAV_COMP_ID_AUTOPILOT1, &message, &current);
+    QVERIFY(receiveTelemetry(_vehicle, _mockLink, message));
+    service._advanceMissionStart();
+    QCOMPARE(service.missionExecution().value("state").toString(), QStringLiteral("waiting_takeoff"));
+    mavlink_extended_sys_state_t state{};
+    state.landed_state = MAV_LANDED_STATE_IN_AIR;
+    // Flight state from another component cannot establish mission takeoff.
+    mavlink_msg_extended_sys_state_encode(_vehicle->id(), MAV_COMP_ID_CAMERA, &message, &state);
+    QVERIFY(receiveTelemetry(_vehicle, _mockLink, message));
+    service._advanceMissionStart();
+    QCOMPARE(service.missionExecution().value("state").toString(), QStringLiteral("waiting_takeoff"));
+    mavlink_msg_extended_sys_state_encode(_vehicle->id(), MAV_COMP_ID_AUTOPILOT1, &message, &state);
+    QVERIFY(receiveTelemetry(_vehicle, _mockLink, message));
+    QTRY_COMPARE_WITH_TIMEOUT(service.missionExecution().value("state").toString(), QStringLiteral("started"), 1000);
+    QVERIFY(!service.missionExecution().value("startedAtUtc").toString().isEmpty());
+    QCOMPARE(_mockLink->receivedMavCommandCount(MAV_CMD_COMPONENT_ARM_DISARM), 1);
+    QCOMPARE(service.prepareMissionExecution(_vehicle).value("requestId").toString(), id);
+    QCOMPARE(service.missionExecution().value("state").toString(), QStringLiteral("started"));
+    QVERIFY(!service.preflight()->resultCurrent());
+}
+
+void FlightTaskServiceTest::_enforcedQGCChecklist()
+{
+    _connectMockLink();
+    FlightTaskService service;
+    QVERIFY2(_prepareReady(service), qPrintable(QJsonDocument(QJsonObject::fromVariantMap(service.missionReadiness())).toJson()));
+    AppSettings *settings = SettingsManager::instance()->appSettings();
+    const QVariant oldUse = settings->useChecklist()->rawValue();
+    const QVariant oldEnforce = settings->enforceChecklist()->rawValue();
+    const auto restore = qScopeGuard([&] {
+        settings->useChecklist()->setRawValue(oldUse);
+        settings->enforceChecklist()->setRawValue(oldEnforce);
+    });
+    settings->useChecklist()->setRawValue(true);
+    settings->enforceChecklist()->setRawValue(true);
+    _vehicle->setCheckListState(Vehicle::CheckListNotSetup);
+    QCOMPARE(service.prepareMissionExecution(_vehicle).value("state").toString(), QStringLiteral("blocked"));
+    _vehicle->setCheckListState(Vehicle::CheckListPassed);
+    const QString id = service.prepareMissionExecution(_vehicle).value("requestId").toString();
+    QCOMPARE(service.missionExecution().value("state").toString(), QStringLiteral("awaiting_confirmation"));
+    _vehicle->setCheckListState(Vehicle::CheckListFailed);
+    service.confirmMissionExecution(id);
+    QCOMPARE(service.missionExecution().value("state").toString(), QStringLiteral("invalidated"));
+    QCOMPARE(_mockLink->receivedMavCommandCount(MAV_CMD_COMPONENT_ARM_DISARM), 0);
+}
+
+void FlightTaskServiceTest::_missionStartFailure_data()
+{
+    QTest::addColumn<int>("failure");
+    QTest::addColumn<QString>("expected");
+    QTest::addColumn<int>("arms");
+    QTest::newRow("mode-timeout") << int(MockLink::MissionStartFailure::IgnoreMode) << QStringLiteral("failed") << 0;
+    QTest::newRow("arm-denied") << int(MockLink::MissionStartFailure::DenyArm) << QStringLiteral("failed") << 1;
+    QTest::newRow("arm-ack-is-not-telemetry") << int(MockLink::MissionStartFailure::ArmAckWithoutState) << QStringLiteral("unverified") << 1;
+    QTest::newRow("arm-no-response") << int(MockLink::MissionStartFailure::IgnoreArm) << QStringLiteral("unverified") << 1;
+    QTest::newRow("takeoff-timeout") << int(MockLink::MissionStartFailure::None) << QStringLiteral("unverified") << 1;
+}
+
+void FlightTaskServiceTest::_missionStartFailure()
+{
+    QFETCH(int, failure);
+    QFETCH(QString, expected);
+    QFETCH(int, arms);
+    _connectMockLink();
+    FlightTaskService service;
+    QVERIFY2(_prepareReady(service), qPrintable(QJsonDocument(QJsonObject::fromVariantMap(service.missionReadiness())).toJson()));
+    _mockLink->setMissionStartFailure(static_cast<MockLink::MissionStartFailure>(failure));
+    const QString id = service.prepareMissionExecution(_vehicle).value("requestId").toString();
+    service.confirmMissionExecution(id);
+    // Keep mode/arming budgets long enough for a real MockLink heartbeat.
+    service._modeTimeoutMs = 2500;
+    service._armTimeoutMs = 2500;
+    service._takeoffTimeoutMs = 200;
+    QTRY_COMPARE_WITH_TIMEOUT(service.missionExecution().value("state").toString(), expected, 6000);
+    QCOMPARE(_mockLink->receivedMavCommandCount(MAV_CMD_COMPONENT_ARM_DISARM), arms);
+    service.confirmMissionExecution(id);
+    QCOMPARE(_mockLink->receivedMavCommandCount(MAV_CMD_COMPONENT_ARM_DISARM), arms);
+    const QVariantMap repeated = service.prepareMissionExecution(_vehicle);
+    QCOMPARE(repeated.value("state").toString(), QStringLiteral("blocked")); // New checks required for any retry.
+}
+
+void FlightTaskServiceTest::_missionStartInterrupted_data()
+{
+    QTest::addColumn<QString>("change");
+    for (const QString &change : {QStringLiteral("battery"), QStringLiteral("route"), QStringLiteral("current-item"), QStringLiteral("reupload"),
+        QStringLiteral("home"), QStringLiteral("recheck"), QStringLiteral("vehicle"), QStringLiteral("disconnect")}) {
+        QTest::newRow(qPrintable(change)) << change;
+    }
+}
+
+void FlightTaskServiceTest::_missionStartInterrupted()
+{
+    QFETCH(QString, change);
+    _connectMockLink();
+    FlightTaskService service;
+    QVERIFY2(_prepareReady(service), qPrintable(QJsonDocument(QJsonObject::fromVariantMap(service.missionReadiness())).toJson()));
+    const QString id = service.prepareMissionExecution(_vehicle).value("requestId").toString();
+    service.confirmMissionExecution(id);
+    if (change == "battery") service.preflight()->setMinimumBatteryPercent(95);
+    else if (change == "route") _vehicle->missionManager()->missionItems().at(1)->setParam7(30);
+    else if (change == "current-item") {
+        mavlink_message_t message{};
+        mavlink_mission_current_t current{};
+        current.seq = 1;
+        mavlink_msg_mission_current_encode(_vehicle->id(), MAV_COMP_ID_AUTOPILOT1, &message, &current);
+        QVERIFY(receiveTelemetry(_vehicle, _mockLink, message));
+    } else if (change == "reupload") QVERIFY(provideMissionRoute(_vehicle));
+    else if (change == "home") QVERIFY(provideHomeTelemetry(_vehicle, _mockLink, 374220500));
+    else if (change == "recheck") service.preflight()->startCheck();
+    else if (change == "vehicle") service._activeVehicleChanged(nullptr);
+    else _disconnectMockLink();
+    QTRY_COMPARE_WITH_TIMEOUT(service.missionExecution().value("state").toString(), QStringLiteral("failed"), 2000);
+    if (_mockLink) QCOMPARE(_mockLink->receivedMavCommandCount(MAV_CMD_COMPONENT_ARM_DISARM), 0);
+}
+
+void FlightTaskServiceTest::_missionStartInterruptedAfterArming_data()
+{
+    QTest::addColumn<bool>("routeChanged");
+    QTest::newRow("disconnect") << false;
+    QTest::newRow("route-changed") << true;
+}
+
+void FlightTaskServiceTest::_missionStartInterruptedAfterArming()
+{
+    QFETCH(bool, routeChanged);
+    _connectMockLink();
+    FlightTaskService service;
+    QVERIFY2(_prepareReady(service), qPrintable(QJsonDocument(QJsonObject::fromVariantMap(service.missionReadiness())).toJson()));
+    const QString id = service.prepareMissionExecution(_vehicle).value("requestId").toString();
+    service.confirmMissionExecution(id);
+    QTRY_COMPARE_WITH_TIMEOUT(service.missionExecution().value("state").toString(), QStringLiteral("waiting_takeoff"), 5000);
+    QCOMPARE(_mockLink->receivedMavCommandCount(MAV_CMD_COMPONENT_ARM_DISARM), 1);
+    if (routeChanged) _vehicle->missionManager()->missionItems().at(1)->setParam7(30);
+    else _disconnectMockLink();
+    QTRY_COMPARE_WITH_TIMEOUT(service.missionExecution().value("state").toString(), QStringLiteral("unverified"), 1000);
+    service.confirmMissionExecution(id);
+    QCOMPARE(service.missionExecution().value("state").toString(), QStringLiteral("unverified"));
 }

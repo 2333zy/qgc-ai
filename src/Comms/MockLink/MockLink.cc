@@ -470,7 +470,7 @@ void MockLink::_sendBatteryStatus()
         MAV_BATTERY_FUNCTION_ALL,
         MAV_BATTERY_TYPE_LIPO,
         INT16_MAX,                  // temp cdegC
-        rgVoltagesNone,
+        _battery2VoltageAvailable.load() ? rgVoltages : rgVoltagesNone,
         600,                        // battery cA
         100,                        // current consumed mAh
         -1,                         // energy consumed not supported
@@ -642,6 +642,7 @@ void MockLink::_handleParamMapRC(const mavlink_message_t &msg)
 
 void MockLink::_handleSetMode(const mavlink_message_t &msg)
 {
+    if (_missionStartFailure.load() == MissionStartFailure::IgnoreMode) return;
     mavlink_set_mode_t request{};
     mavlink_msg_set_mode_decode(&msg, &request);
 
@@ -1059,6 +1060,14 @@ void MockLink::_handleCommandLong(const mavlink_message_t &msg)
 
     switch (request.command) {
     case MAV_CMD_COMPONENT_ARM_DISARM:
+        if (request.param1 != 0.0f) {
+            const auto failure = _missionStartFailure.load();
+            if (failure == MissionStartFailure::IgnoreArm) return;
+            if (failure == MissionStartFailure::DenyArm || failure == MissionStartFailure::ArmAckWithoutState) {
+                commandResult = failure == MissionStartFailure::DenyArm ? MAV_RESULT_DENIED : MAV_RESULT_ACCEPTED;
+                break;
+            }
+        }
         if (request.param1 == 0.0f) {
             _mavBaseMode &= ~MAV_MODE_FLAG_SAFETY_ARMED;
         } else {

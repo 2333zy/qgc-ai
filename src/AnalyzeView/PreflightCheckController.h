@@ -53,6 +53,7 @@ signals:
 
 private:
     friend class PreflightCheckTest;
+    friend class FlightTaskService;
     void _bindVehicle(Vehicle *vehicle);
     void _sample();
     void _finish(QJsonObject report, bool timedOut);

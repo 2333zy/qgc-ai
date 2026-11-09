@@ -19477,5 +19477,109 @@ ROTATION_NONE indicates component points in direction of flight.</source>
       <source>Mission request cancelled. No flight command has been sent.</source>
       <translation>航线执行请求已取消，未发送飞行命令。</translation>
     </message>
+    <message>
+      <source>The preflight profile changed during mission start.</source>
+      <translation>航线启动期间飞前规则已改变。</translation>
+    </message>
+    <message>
+      <source>A new preflight check interrupted mission start.</source>
+      <translation>新的飞前检查中断了航线启动。</translation>
+    </message>
+    <message>
+      <source>Mission synchronization interrupted mission start.</source>
+      <translation>航线同步中断了本次启动。</translation>
+    </message>
+    <message>
+      <source>The Home point changed during mission start.</source>
+      <translation>航线启动期间 Home 点已改变。</translation>
+    </message>
+    <message>
+      <source>Aircraft communication was lost during mission start.</source>
+      <translation>航线启动期间通信已中断。</translation>
+    </message>
+    <message>
+      <source>The aircraft disconnected during mission start.</source>
+      <translation>航线启动期间飞行器已断开。</translation>
+    </message>
+    <message>
+      <source>No conclusive command acknowledgement was received. Check the aircraft in QGC.</source>
+      <translation>未收到明确的命令应答，请在 QGC 中确认飞机状态。</translation>
+    </message>
+    <message>
+      <source>The flight controller rejected mission start (command %1, result %2).</source>
+      <translation>飞控拒绝启动航线（命令 %1，应答 %2）。</translation>
+    </message>
+    <message>
+      <source>QGC could not resolve the PX4 mission mode.</source>
+      <translation>QGC 无法确定 PX4 任务模式。</translation>
+    </message>
+    <message>
+      <source>Requesting mission mode; waiting for flight-controller telemetry.</source>
+      <translation>正在申请任务模式，等待飞控遥测确认。</translation>
+    </message>
+    <message>
+      <source>Mission start was requested. Run a new check before another attempt.</source>
+      <translation>已申请启动航线，下次尝试前需要重新检查。</translation>
+    </message>
+    <message>
+      <source>The mission route or current item changed during mission start.</source>
+      <translation>航线启动期间航线或当前任务序号已改变。</translation>
+    </message>
+    <message>
+      <source>Mission-start outcome is unconfirmed. Check the aircraft in QGC; commands will not be retried.</source>
+      <translation>航线启动结果未确认，请在 QGC 中检查飞机状态；系统不会自动重发命令。</translation>
+    </message>
+    <message>
+      <source>Mission start stopped before arming.</source>
+      <translation>航线启动已在发送解锁命令前停止。</translation>
+    </message>
+    <message>
+      <source>An unexpected flight-mode change interrupted mission start.</source>
+      <translation>非预期的模式变化中断了航线启动。</translation>
+    </message>
+    <message>
+      <source>The aircraft was already armed by another action.</source>
+      <translation>飞行器已被其他操作解锁。</translation>
+    </message>
+    <message>
+      <source>Mission mode confirmed. Requesting arming once; waiting for telemetry.</source>
+      <translation>任务模式已确认，正在申请一次解锁并等待遥测。</translation>
+    </message>
+    <message>
+      <source>Mission-mode confirmation timed out; no arming command was sent.</source>
+      <translation>任务模式确认超时，未发送解锁命令。</translation>
+    </message>
+    <message>
+      <source>Mission-mode telemetry was lost or the flight mode changed.</source>
+      <translation>任务模式遥测已过期，或飞行模式发生变化。</translation>
+    </message>
+    <message>
+      <source>Flight telemetry confirms that the aircraft is armed, in mission mode, and flying.</source>
+      <translation>飞控遥测已确认：飞行器已解锁、处于任务模式且正在飞行。</translation>
+    </message>
+    <message>
+      <source>Armed in mission mode; waiting for takeoff telemetry.</source>
+      <translation>已在任务模式解锁，正在等待起飞遥测。</translation>
+    </message>
+    <message>
+      <source>Takeoff telemetry was not confirmed before the timeout.</source>
+      <translation>等待起飞遥测超时，尚未确认飞机已起飞。</translation>
+    </message>
+    <message>
+      <source>The aircraft disarmed before takeoff was confirmed.</source>
+      <translation>确认起飞前，飞行器已上锁。</translation>
+    </message>
+    <message>
+      <source>Arming telemetry was not confirmed before the timeout.</source>
+      <translation>等待解锁遥测超时，尚未确认飞机已解锁。</translation>
+    </message>
+    <message>
+      <source>Complete QGC's enforced preflight checklist before starting the mission.</source>
+      <translation>请先完成 QGC 强制要求的飞前检查清单，再启动航线。</translation>
+    </message>
+    <message>
+      <source>QGC requires an available remote-control signal for guided flight actions.</source>
+      <translation>QGC 要求遥控信号可用后才能执行引导飞行动作。</translation>
+    </message>
   </context>
 </TS>

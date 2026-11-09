@@ -9,7 +9,7 @@
 
 #include "PreflightCheckController.h"
 
-/// Application-owned task preparation. QML pages only observe this service.
+/// Application-owned preflight, mission proposals, and human-confirmed startup.
 class FlightTaskService : public QObject
 {
     Q_OBJECT
@@ -28,6 +28,7 @@ public:
     // Creates a proposal only. Aircraft commands require a separate local UI confirmation.
     QVariantMap prepareMissionExecution(Vehicle *expectedVehicle);
     Q_INVOKABLE void cancelMissionExecution(const QString &requestId);
+    Q_INVOKABLE void confirmMissionExecution(const QString &requestId);
 
 signals:
     void missionReadinessChanged();
@@ -40,7 +41,12 @@ private:
     void _runAutomaticCheck();
     void _refreshMissionExecution();
     QStringList _confirmationProblems() const;
+    QStringList _localControlProblems() const;
     void _setMissionState(const QString &state, const QString &text, const QStringList &reasons = {});
+    bool _missionStartInProgress() const;
+    QStringList _startProblems(bool evaluatePreflight) const;
+    void _advanceMissionStart();
+    void _interruptMissionStart(const QString &reason);
 
     PreflightCheckController _preflight;
     QPointer<Vehicle> _activeVehicle;
@@ -53,4 +59,16 @@ private:
     QVariantMap _requestedReadiness;
     QJsonObject _missionSnapshot;
     int _confirmationTimeoutMs = 30000;
+    QElapsedTimer _stepAge;
+    QElapsedTimer _heartbeatAge;
+    QElapsedTimer _flightStateAge;
+    quint32 _missionCustomMode = 0;
+    bool _heartbeatMissionMode = false;
+    bool _heartbeatArmed = false;
+    bool _inAirReported = false;
+    bool _armCommandSent = false;
+    bool _advancing = false;
+    int _modeTimeoutMs = 4000;
+    int _armTimeoutMs = 4000;
+    int _takeoffTimeoutMs = 15000;
 };

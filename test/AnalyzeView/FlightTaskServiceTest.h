@@ -14,6 +14,17 @@ private slots:
     void _proposalInvalidation();
     void _proposalRequiresMissionStart_data();
     void _proposalRequiresMissionStart();
+    void _confirmationRevalidates_data();
+    void _confirmationRevalidates();
+    void _enforcedQGCChecklist();
+    void _missionStartIsConfirmedByTelemetry_data();
+    void _missionStartIsConfirmedByTelemetry();
+    void _missionStartFailure_data();
+    void _missionStartFailure();
+    void _missionStartInterrupted_data();
+    void _missionStartInterrupted();
+    void _missionStartInterruptedAfterArming_data();
+    void _missionStartInterruptedAfterArming();
 private:
-    void _prepareReady(FlightTaskService &service);
+    bool _prepareReady(FlightTaskService &service);
 };

@@ -20,6 +20,7 @@
 #include <QtCore/QMap>
 #include <QtCore/QMutex>
 #include <QtPositioning/QGeoCoordinate>
+#include <atomic>
 
 class MockLinkFTP;
 class MockLinkWorker;
@@ -91,6 +92,10 @@ public:
         FailRequestMessageCommandNoResponse,
     };
     void setRequestMessageFailureMode(RequestMessageFailureMode_t failureMode) { _requestMessageFailureMode = failureMode; }
+
+    enum class MissionStartFailure { None, IgnoreMode, DenyArm, ArmAckWithoutState, IgnoreArm };
+    void setMissionStartFailure(MissionStartFailure failure) { _missionStartFailure.store(failure); }
+    void setBattery2VoltageAvailable(bool available) { _battery2VoltageAvailable.store(available); }
 
     static MockLink *startPX4MockLink(bool sendStatusText, MockConfiguration::FailureMode_t failureMode = MockConfiguration::FailNone);
     static MockLink *startGenericMockLink(bool sendStatusText, MockConfiguration::FailureMode_t failureMode = MockConfiguration::FailNone);
@@ -253,6 +258,8 @@ private:
     uint32_t _logDownloadBytesRemaining = 0;            ///< Number of bytes still to send, 0 = send inactive
 
     RequestMessageFailureMode_t _requestMessageFailureMode = FailRequestMessageNone;
+    std::atomic<MissionStartFailure> _missionStartFailure{MissionStartFailure::None};
+    std::atomic_bool _battery2VoltageAvailable{false};
 
     QMap<MAV_CMD, int> _receivedMavCommandCountMap;
     QMap<int, QMap<QString, QVariant>> _mapParamName2Value;
