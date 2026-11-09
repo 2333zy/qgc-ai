@@ -25,5 +25,6 @@ private slots:
     void _manualCheckCancelAndVehicleSwitch();
     void _manualCheckAcceptsArrivingHealthReport();
     void _manualResultInvalidationPreservesEvidence();
+    void _applicationOwnedServiceAutoChecks();
     void _panelLoadsAndDisplaysEvidence();
 };

@@ -428,6 +428,18 @@ void PreflightCheckTest::_manualResultInvalidationPreservesEvidence()
     QCOMPARE(controller.reportHistory().first().toMap(), original);
 }
 
+void PreflightCheckTest::_applicationOwnedServiceAutoChecks()
+{
+    _connectMockLink();
+    FlightTaskService service;
+    service.preflight()->_dataWaitTimeoutMs = 30;
+    QSignalSpy reports(service.preflight(), &PreflightCheckController::reportChanged);
+    QTRY_COMPARE_WITH_TIMEOUT(reports.count(), 1, 1500);
+    QVERIFY(!service.preflight()->busy());
+    QVERIFY(!service.preflight()->report().isEmpty());
+    QCOMPARE(service.preflight()->reportHistory().size(), 1);
+}
+
 void PreflightCheckTest::_panelLoadsAndDisplaysEvidence()
 {
     QQmlEngine engine;

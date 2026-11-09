@@ -1,6 +1,9 @@
 #pragma once
 
 #include <QtCore/QObject>
+#include <QtCore/QList>
+#include <QtCore/QPointer>
+#include <QtCore/QTimer>
 
 #include "PreflightCheckController.h"
 
@@ -15,5 +18,12 @@ public:
     PreflightCheckController *preflight() { return &_preflight; }
 
 private:
+    void _activeVehicleChanged(Vehicle *vehicle);
+    void _scheduleAutomaticCheck();
+    void _runAutomaticCheck();
+
     PreflightCheckController _preflight;
+    QPointer<Vehicle> _activeVehicle;
+    QList<QMetaObject::Connection> _vehicleConnections;
+    QTimer _automaticCheckTimer;
 };
