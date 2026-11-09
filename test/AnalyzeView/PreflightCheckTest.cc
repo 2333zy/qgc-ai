@@ -51,6 +51,9 @@ QJsonObject battery(int id = 7)
 
 QJsonObject snapshot()
 {
+    QJsonObject coordinate = fact(0);
+    coordinate.insert(QStringLiteral("rawValue"), QJsonObject{{QStringLiteral("valid"), true},
+        {QStringLiteral("latitude"), 37.4219999}, {QStringLiteral("longitude"), -122.0840575}, {QStringLiteral("altitude"), 100.0}});
     return QJsonObject{{QStringLiteral("activeVehicle"), true},
         {QStringLiteral("firmware"), QJsonObject{{QStringLiteral("supported"), true}}},
         {QStringLiteral("core"), QJsonObject{{QStringLiteral("vehicleId"), 42}, {QStringLiteral("armed"), false},
@@ -62,6 +65,11 @@ QJsonObject snapshot()
             {QStringLiteral("hasNavigationItem"), true}, {QStringLiteral("hasTakeoff"), true}, {QStringLiteral("hasLand"), true},
             {QStringLiteral("items"), QJsonArray()}}},
         {QStringLiteral("batteries"), QJsonArray{battery()}},
+        {QStringLiteral("position"), QJsonObject{{QStringLiteral("coordinate"), coordinate},
+            {QStringLiteral("source"), QStringLiteral("MAVLink GLOBAL_POSITION_INT")},
+            {QStringLiteral("gps"), QJsonObject{{QStringLiteral("telemetryAvailable"), true},
+                {QStringLiteral("facts"), QJsonObject{{QStringLiteral("lock"), fact(GPS_FIX_TYPE_3D_FIX)},
+                    {QStringLiteral("count"), fact(12)}, {QStringLiteral("hdop"), fact(0.8)}}}}}}},
         {QStringLiteral("healthAndArmingCheckReport"), QJsonObject{
             {QStringLiteral("available"), true}, {QStringLiteral("supported"), true}, {QStringLiteral("cacheValid"), true},
             {QStringLiteral("modeGroup"), 0}, {QStringLiteral("flightMode"), QStringLiteral("Position")},
@@ -84,6 +92,40 @@ QJsonObject evaluateBattery(const QString &field, const QJsonObject &value)
 QString firstStatus(const QJsonObject &report)
 {
     return report.value(QStringLiteral("items")).toArray().first().toObject().value(QStringLiteral("status")).toString();
+}
+
+QJsonObject reportItem(const QJsonObject &report, const QString &id)
+{
+    for (const QJsonValue &value : report.value(QStringLiteral("items")).toArray()) {
+        if (value.toObject().value(QStringLiteral("id")).toString() == id) return value.toObject();
+    }
+    return QJsonObject();
+}
+
+bool receiveTelemetry(Vehicle *vehicle, MockLink *link, mavlink_message_t message)
+{
+    return QMetaObject::invokeMethod(vehicle, "_mavlinkMessageReceived", Qt::DirectConnection,
+        Q_ARG(LinkInterface*, link), Q_ARG(mavlink_message_t, message));
+}
+
+bool providePositionTelemetry(Vehicle *vehicle, MockLink *link)
+{
+    mavlink_message_t message{};
+    mavlink_gps_raw_int_t gps{};
+    gps.fix_type = GPS_FIX_TYPE_3D_FIX;
+    gps.lat = 374219999;
+    gps.lon = -1220840575;
+    gps.alt = 100000;
+    gps.satellites_visible = 12;
+    gps.eph = 80;
+    mavlink_msg_gps_raw_int_encode(vehicle->id(), MAV_COMP_ID_AUTOPILOT1, &message, &gps);
+    if (!receiveTelemetry(vehicle, link, message)) return false;
+    mavlink_global_position_int_t position{};
+    position.lat = gps.lat;
+    position.lon = gps.lon;
+    position.alt = gps.alt;
+    mavlink_msg_global_position_int_encode(vehicle->id(), MAV_COMP_ID_AUTOPILOT1, &message, &position);
+    return receiveTelemetry(vehicle, link, message);
 }
 
 void provideCompleteBatteryTelemetry(Vehicle *vehicle)
@@ -189,6 +231,78 @@ void PreflightCheckTest::_reportedBatteryFaults()
     QCOMPARE(firstStatus(evaluateBattery(QStringLiteral("chargeState"), fact(state))), expected);
 }
 
+void PreflightCheckTest::_positionChecks_data()
+{
+    QTest::addColumn<QJsonObject>("position");
+    QTest::addColumn<QString>("expected");
+    const QJsonObject original = snapshot().value(QStringLiteral("position")).toObject();
+    QTest::newRow("valid") << original << QStringLiteral("passed");
+    QTest::newRow("missing") << QJsonObject() << QStringLiteral("incomplete");
+    for (int code : {0, 1, 2, 3, 4, 5, 6, 7, 8, 9}) {
+        QJsonObject position = original;
+        QJsonObject gps = position.value(QStringLiteral("gps")).toObject();
+        QJsonObject facts = gps.value(QStringLiteral("facts")).toObject();
+        facts.insert(QStringLiteral("lock"), fact(code));
+        gps.insert(QStringLiteral("facts"), facts);
+        position.insert(QStringLiteral("gps"), gps);
+        QTest::newRow(qPrintable(QStringLiteral("fix-%1").arg(code))) << position
+            << (code < 3 ? QStringLiteral("blocked") : code == 7 || code == 9 ? QStringLiteral("incomplete") : QStringLiteral("passed"));
+    }
+    for (const QString &field : {QStringLiteral("coordinate"), QStringLiteral("lock")}) {
+        QJsonObject position = original;
+        QJsonObject gps = position.value(QStringLiteral("gps")).toObject();
+        QJsonObject facts = gps.value(QStringLiteral("facts")).toObject();
+        QJsonObject value = field == QStringLiteral("coordinate") ? position.value(field).toObject() : facts.value(field).toObject();
+        value.insert(QStringLiteral("freshness"), QJsonObject{{QStringLiteral("state"), QStringLiteral("stale")}, {QStringLiteral("ageMs"), 5001}});
+        if (field == QStringLiteral("coordinate")) position.insert(field, value);
+        else {
+            facts.insert(field, value);
+            gps.insert(QStringLiteral("facts"), facts);
+            position.insert(QStringLiteral("gps"), gps);
+        }
+        QTest::newRow(qPrintable(QStringLiteral("stale-%1").arg(field))) << position << QStringLiteral("incomplete");
+    }
+    QJsonObject position = original;
+    QJsonObject coordinate = position.value(QStringLiteral("coordinate")).toObject();
+    QJsonObject value = coordinate.value(QStringLiteral("rawValue")).toObject();
+    value.insert(QStringLiteral("latitude"), 91);
+    coordinate.insert(QStringLiteral("rawValue"), value);
+    position.insert(QStringLiteral("coordinate"), coordinate);
+    QTest::newRow("invalid-coordinate") << position << QStringLiteral("incomplete");
+}
+
+void PreflightCheckTest::_positionChecks()
+{
+    QFETCH(QJsonObject, position);
+    QFETCH(QString, expected);
+    QJsonObject input = snapshot();
+    input.insert(QStringLiteral("position"), position);
+    const QJsonObject check = reportItem(PreflightCheckEngine::evaluate(input, PreflightCheckEngine::Profile()), QStringLiteral("position"));
+    QCOMPARE(check.value(QStringLiteral("status")).toString(), expected);
+    QVERIFY(!check.value(QStringLiteral("evidence")).toArray().isEmpty());
+}
+
+void PreflightCheckTest::_positionSnapshotAdapter()
+{
+    _connectMockLink();
+    QVERIFY(providePositionTelemetry(_vehicle, _mockLink));
+    const auto position = [this] { return AIDiagnosticContextBuilder::buildPreflightSnapshot(_vehicle).value(QStringLiteral("position")).toObject(); };
+    QCOMPARE(position().value(QStringLiteral("source")).toString(), QStringLiteral("MAVLink GLOBAL_POSITION_INT"));
+    const QJsonObject first = position().value(QStringLiteral("coordinate")).toObject();
+    QVERIFY(first.value(QStringLiteral("available")).toBool());
+    QSignalSpy changed(_vehicle, &Vehicle::coordinateChanged);
+    QTest::qSleep(20);
+    QVERIFY(providePositionTelemetry(_vehicle, _mockLink));
+    QCOMPARE(changed.count(), 0); // Stationary telemetry must still refresh the receipt.
+    QVERIFY(position().value(QStringLiteral("coordinate")).toObject().value(QStringLiteral("freshness")).toObject().value(QStringLiteral("receivedAtUtc"))
+        != first.value(QStringLiteral("freshness")).toObject().value(QStringLiteral("receivedAtUtc")));
+    mavlink_message_t message{};
+    mavlink_global_position_int_t invalid{};
+    mavlink_msg_global_position_int_encode(_vehicle->id(), MAV_COMP_ID_AUTOPILOT1, &message, &invalid);
+    QVERIFY(receiveTelemetry(_vehicle, _mockLink, message));
+    QVERIFY(!position().value(QStringLiteral("coordinate")).toObject().value(QStringLiteral("available")).toBool());
+}
+
 void PreflightCheckTest::_missionRoute()
 {
     const auto missionStatus = [](const QJsonObject &mission) {
@@ -197,37 +311,37 @@ void PreflightCheckTest::_missionRoute()
         return PreflightCheckEngine::evaluate(input, PreflightCheckEngine::Profile());
     };
     QJsonObject mission = snapshot().value(QStringLiteral("mission")).toObject();
-    QCOMPARE(missionStatus(mission).value(QStringLiteral("items")).toArray().at(1).toObject().value(QStringLiteral("status")).toString(), QStringLiteral("passed"));
+    QCOMPARE(reportItem(missionStatus(mission), QStringLiteral("mission")).value(QStringLiteral("status")).toString(), QStringLiteral("passed"));
 
     mission.insert(QStringLiteral("vehicleId"), 99);
-    QCOMPARE(missionStatus(mission).value(QStringLiteral("items")).toArray().at(1).toObject().value(QStringLiteral("status")).toString(), QStringLiteral("incomplete"));
+    QCOMPARE(reportItem(missionStatus(mission), QStringLiteral("mission")).value(QStringLiteral("status")).toString(), QStringLiteral("incomplete"));
     mission = snapshot().value(QStringLiteral("mission")).toObject();
     mission.remove(QStringLiteral("inProgress"));
-    QCOMPARE(missionStatus(mission).value(QStringLiteral("items")).toArray().at(1).toObject().value(QStringLiteral("status")).toString(), QStringLiteral("incomplete"));
+    QCOMPARE(reportItem(missionStatus(mission), QStringLiteral("mission")).value(QStringLiteral("status")).toString(), QStringLiteral("incomplete"));
 
     mission = snapshot().value(QStringLiteral("mission")).toObject();
     mission.insert(QStringLiteral("syncComplete"), false);
     mission.insert(QStringLiteral("syncState"), QStringLiteral("in_progress"));
     mission.insert(QStringLiteral("inProgress"), true);
-    QCOMPARE(missionStatus(mission).value(QStringLiteral("items")).toArray().at(1).toObject().value(QStringLiteral("status")).toString(), QStringLiteral("incomplete"));
+    QCOMPARE(reportItem(missionStatus(mission), QStringLiteral("mission")).value(QStringLiteral("status")).toString(), QStringLiteral("incomplete"));
 
     mission.insert(QStringLiteral("syncState"), QStringLiteral("failed"));
     mission.insert(QStringLiteral("inProgress"), false);
-    QCOMPARE(missionStatus(mission).value(QStringLiteral("items")).toArray().at(1).toObject().value(QStringLiteral("status")).toString(), QStringLiteral("incomplete"));
+    QCOMPARE(reportItem(missionStatus(mission), QStringLiteral("mission")).value(QStringLiteral("status")).toString(), QStringLiteral("incomplete"));
 
     mission = snapshot().value(QStringLiteral("mission")).toObject();
     mission.insert(QStringLiteral("itemCount"), 0);
-    QCOMPARE(missionStatus(mission).value(QStringLiteral("items")).toArray().at(1).toObject().value(QStringLiteral("status")).toString(), QStringLiteral("incomplete"));
+    QCOMPARE(reportItem(missionStatus(mission), QStringLiteral("mission")).value(QStringLiteral("status")).toString(), QStringLiteral("incomplete"));
 
     mission = snapshot().value(QStringLiteral("mission")).toObject();
     mission.insert(QStringLiteral("hasNavigationItem"), false);
-    QCOMPARE(missionStatus(mission).value(QStringLiteral("items")).toArray().at(1).toObject().value(QStringLiteral("status")).toString(), QStringLiteral("incomplete"));
+    QCOMPARE(reportItem(missionStatus(mission), QStringLiteral("mission")).value(QStringLiteral("status")).toString(), QStringLiteral("incomplete"));
 
     mission = snapshot().value(QStringLiteral("mission")).toObject();
     mission.insert(QStringLiteral("hasTakeoff"), false);
     mission.insert(QStringLiteral("hasLand"), false);
     const QJsonObject warningReport = missionStatus(mission);
-    QCOMPARE(warningReport.value(QStringLiteral("items")).toArray().at(1).toObject().value(QStringLiteral("status")).toString(), QStringLiteral("warning"));
+    QCOMPARE(reportItem(warningReport, QStringLiteral("mission")).value(QStringLiteral("status")).toString(), QStringLiteral("warning"));
 }
 
 void PreflightCheckTest::_prerequisites()
@@ -266,7 +380,7 @@ void PreflightCheckTest::_multipleBatteriesAndIncompleteEvidence()
     const QJsonObject report = PreflightCheckEngine::evaluate(input, PreflightCheckEngine::Profile());
     const QJsonObject summary = report.value(QStringLiteral("summary")).toObject();
     QCOMPARE(summary.value(QStringLiteral("status")).toString(), QStringLiteral("blocked"));
-    QCOMPARE(summary.value(QStringLiteral("passedCount")).toInt(), 3);
+    QCOMPARE(summary.value(QStringLiteral("passedCount")).toInt(), 4);
     QCOMPARE(summary.value(QStringLiteral("missingEvidenceCount")).toInt(), 1);
     QCOMPARE(report.value(QStringLiteral("items")).toArray().at(1).toObject().value(QStringLiteral("id")).toString(), QStringLiteral("battery.23"));
     QVERIFY(!report.value(QStringLiteral("scope")).toObject().value(QStringLiteral("completePreflight")).toBool());
@@ -367,6 +481,7 @@ void PreflightCheckTest::_missionUploadInvalidatesResult()
     _vehicle->healthAndArmingCheckReport()->setModeGroups(0, 0);
     _vehicle->healthAndArmingCheckReport()->update(MAV_COMP_ID_AUTOPILOT1, checks, 0);
     provideCompleteBatteryTelemetry(_vehicle);
+    QVERIFY(providePositionTelemetry(_vehicle, _mockLink));
     PreflightCheckController controller;
     controller.startCheck();
     QVERIFY(!controller.busy());
@@ -491,7 +606,7 @@ void PreflightCheckTest::_manualCheckWithoutVehicle()
     QVERIFY(!controller.resultCurrent());
     const QVariantMap report = controller.report();
     QVERIFY(!report.value(QStringLiteral("checkId")).toString().isEmpty());
-    QCOMPARE(report.value(QStringLiteral("summary")).toMap().value(QStringLiteral("incompleteCount")).toInt(), 3);
+    QCOMPARE(report.value(QStringLiteral("summary")).toMap().value(QStringLiteral("incompleteCount")).toInt(), 4);
     QCOMPARE(controller.reportHistory().size(), 1);
     QCOMPARE(report.value(QStringLiteral("profile")).toMap().value(QStringLiteral("minimumBatteryPercent")).toDouble(), 40.0);
 }
@@ -555,6 +670,7 @@ void PreflightCheckTest::_manualCheckAcceptsArrivingHealthReport()
     _vehicle->healthAndArmingCheckReport()->setModeGroups(0, 0);
     _vehicle->healthAndArmingCheckReport()->update(MAV_COMP_ID_AUTOPILOT1, checks, 0);
     provideCompleteBatteryTelemetry(_vehicle);
+    QVERIFY(providePositionTelemetry(_vehicle, _mockLink));
     controller._sample();
     QVERIFY(!controller.busy());
     const QVariantMap result = controller.report();
@@ -572,6 +688,7 @@ void PreflightCheckTest::_manualResultInvalidationPreservesEvidence()
     _vehicle->healthAndArmingCheckReport()->setModeGroups(0, 0);
     _vehicle->healthAndArmingCheckReport()->update(MAV_COMP_ID_AUTOPILOT1, checks, 0);
     provideCompleteBatteryTelemetry(_vehicle);
+    QVERIFY(providePositionTelemetry(_vehicle, _mockLink));
     PreflightCheckController controller;
     controller.startCheck();
     QVERIFY(!controller.busy());
@@ -649,7 +766,7 @@ void PreflightCheckTest::_panelLoadsAndDisplaysEvidence()
         return matches;
     };
     const auto items = findItems(visual, findItems);
-    QCOMPARE(items.size(), 3);
+    QCOMPARE(items.size(), 4);
     for (QObject *check : items) check->setProperty("evidenceExpanded", true);
     QTest::qWait(150);
     for (int width : {720, 420}) {

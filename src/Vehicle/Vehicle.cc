@@ -289,6 +289,7 @@ void Vehicle::_commonInit()
     _vehicleLinkManager             = new VehicleLinkManager            (this);
     connect(_vehicleLinkManager, &VehicleLinkManager::communicationLostChanged, this, [this](bool lost) {
         if (!lost) return;
+        _coordinateAge.invalidate();
         _missionManager->invalidateMissionSync();
         _healthAndArmingCheckReport.invalidate();
         for (const QSharedPointer<EventHandler> &handler : std::as_const(_events)) {
@@ -296,6 +297,7 @@ void Vehicle::_commonInit()
         }
     });
     connect(_vehicleLinkManager, &VehicleLinkManager::allLinksRemoved, this, [this] {
+        _coordinateAge.invalidate();
         _missionManager->invalidateMissionSync();
         _healthAndArmingCheckReport.invalidate();
         for (const QSharedPointer<EventHandler> &handler : std::as_const(_events)) {
@@ -751,6 +753,9 @@ void Vehicle::_handleGpsRawInt(mavlink_message_t& message)
 
     if (gpsRawInt.fix_type >= GPS_FIX_TYPE_3D_FIX) {
         if (!_globalPositionIntMessageAvailable) {
+            _coordinateReceivedAt = QDateTime::currentDateTimeUtc();
+            _coordinateAge.start();
+            _coordinateSource = QStringLiteral("MAVLink GPS_RAW_INT");
             QGeoCoordinate newPosition(gpsRawInt.lat  / (double)1E7, gpsRawInt.lon / (double)1E7, gpsRawInt.alt  / 1000.0);
             if (newPosition != _coordinate) {
                 _coordinate = newPosition;
@@ -769,6 +774,10 @@ void Vehicle::_handleGlobalPositionInt(mavlink_message_t& message)
     mavlink_global_position_int_t globalPositionInt;
     mavlink_msg_global_position_int_decode(&message, &globalPositionInt);
 
+    _coordinateReceivedAt = QDateTime::currentDateTimeUtc();
+    _coordinateAge.start();
+    _coordinateSource = QStringLiteral("MAVLink GLOBAL_POSITION_INT");
+
     if (!_altitudeMessageAvailable) {
         _altitudeRelativeFact.setRawValue(globalPositionInt.relative_alt / 1000.0);
         _altitudeAMSLFact.setRawValue(globalPositionInt.alt / 1000.0);
@@ -777,6 +786,7 @@ void Vehicle::_handleGlobalPositionInt(mavlink_message_t& message)
     // ArduPilot sends bogus GLOBAL_POSITION_INT messages with lat/lat 0/0 even when it has no gps signal
     // Apparently, this is in order to transport relative altitude information.
     if (globalPositionInt.lat == 0 && globalPositionInt.lon == 0) {
+        _coordinateAge.invalidate();
         return;
     }
 
@@ -823,6 +833,9 @@ void Vehicle::_handleHighLatency(mavlink_message_t& message)
     };
 
     _coordinate.setLatitude(coordinate.latitude);
+    _coordinateReceivedAt = QDateTime::currentDateTimeUtc();
+    _coordinateAge.start();
+    _coordinateSource = QStringLiteral("MAVLink HIGH_LATENCY");
     _coordinate.setLongitude(coordinate.longitude);
     _coordinate.setAltitude(coordinate.altitude);
     emit coordinateChanged(_coordinate);
@@ -875,6 +888,9 @@ void Vehicle::_handleHighLatency2(mavlink_message_t& message)
     }
 
     _coordinate.setLatitude(highLatency2.latitude  / (double)1E7);
+    _coordinateReceivedAt = QDateTime::currentDateTimeUtc();
+    _coordinateAge.start();
+    _coordinateSource = QStringLiteral("MAVLink HIGH_LATENCY2");
     _coordinate.setLongitude(highLatency2.longitude / (double)1E7);
     _coordinate.setAltitude(highLatency2.altitude);
     emit coordinateChanged(_coordinate);

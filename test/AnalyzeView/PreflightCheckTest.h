@@ -12,6 +12,9 @@ private slots:
     void _missingAndStaleBattery();
     void _reportedBatteryFaults_data();
     void _reportedBatteryFaults();
+    void _positionChecks_data();
+    void _positionChecks();
+    void _positionSnapshotAdapter();
     void _missionRoute();
     void _prerequisites();
     void _multipleBatteriesAndIncompleteEvidence();

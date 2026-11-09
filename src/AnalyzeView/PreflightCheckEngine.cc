@@ -40,6 +40,27 @@ QJsonObject evidence(const QString &label, const QString &source, const QJsonObj
     };
 }
 
+bool validCoordinate(const QJsonObject &coordinate)
+{
+    const QJsonValue latitude = coordinate.value(QStringLiteral("latitude"));
+    const QJsonValue longitude = coordinate.value(QStringLiteral("longitude"));
+    return coordinate.value(QStringLiteral("valid")).toBool()
+        && finiteNumber(latitude) && latitude.toDouble() >= -90 && latitude.toDouble() <= 90
+        && finiteNumber(longitude) && longitude.toDouble() >= -180 && longitude.toDouble() <= 180
+        && finiteNumber(coordinate.value(QStringLiteral("altitude")));
+}
+
+QJsonObject coordinateEvidence(const QString &label, const QString &source, const QJsonObject &fact)
+{
+    const QJsonObject coordinate = fact.value(QStringLiteral("rawValue")).toObject();
+    QJsonObject value = evidence(label, source, fact);
+    value.insert(QStringLiteral("displayValue"), validCoordinate(coordinate)
+        ? PreflightCheckEngine::tr("%1, %2; AMSL %3 m").arg(coordinate.value(QStringLiteral("latitude")).toDouble(), 0, 'f', 7)
+            .arg(coordinate.value(QStringLiteral("longitude")).toDouble(), 0, 'f', 7).arg(coordinate.value(QStringLiteral("altitude")).toDouble())
+        : PreflightCheckEngine::tr("Unavailable"));
+    return value;
+}
+
 QJsonObject item(const QString &id, const QString &title, const QString &criteria, const QJsonArray &values,
                  const QStringList &blocks, const QStringList &missing, const QStringList &warnings,
                  const QString &nextStep)
@@ -137,6 +158,42 @@ QJsonObject batteryItem(const QJsonObject &battery, const PreflightCheckEngine::
     }
     return item(QStringLiteral("battery.%1").arg(batteryId), title, criteria, values, blocks, missing, warnings,
                 PreflightCheckEngine::tr("Check the battery connection and charge; obtain fresh telemetry and run the check again."));
+}
+
+QJsonObject positionItem(const QJsonObject &snapshot, const PreflightCheckEngine::Profile &profile, const QString &prerequisite)
+{
+    const QJsonObject position = snapshot.value(QStringLiteral("position")).toObject();
+    const QJsonObject coordinate = position.value(QStringLiteral("coordinate")).toObject();
+    const QJsonObject gps = position.value(QStringLiteral("gps")).toObject();
+    const QJsonObject facts = gps.value(QStringLiteral("facts")).toObject();
+    const QJsonObject fix = facts.value(QStringLiteral("lock")).toObject();
+    const QJsonValue fixType = fix.value(QStringLiteral("rawValue"));
+    QStringList blocks, missing, warnings;
+    QJsonArray values{
+        coordinateEvidence(PreflightCheckEngine::tr("Aircraft position"), position.value(QStringLiteral("source")).toString(), coordinate),
+        evidence(PreflightCheckEngine::tr("GPS fix type"), QStringLiteral("QGC gps.lock"), fix),
+        evidence(PreflightCheckEngine::tr("Visible satellites"), QStringLiteral("QGC gps.count"), facts.value(QStringLiteral("count")).toObject()),
+        evidence(PreflightCheckEngine::tr("Horizontal dilution of precision"), QStringLiteral("QGC gps.hdop"), facts.value(QStringLiteral("hdop")).toObject())
+    };
+    if (!prerequisite.isEmpty()) {
+        missing.append(prerequisite);
+    } else {
+        if (!freshFact(coordinate, profile.maximumTelemetryAgeMs) || !validCoordinate(coordinate.value(QStringLiteral("rawValue")).toObject())) {
+            missing.append(PreflightCheckEngine::tr("Aircraft position is missing, invalid, or too old."));
+        }
+        if (!gps.value(QStringLiteral("telemetryAvailable")).toBool() || !freshFact(fix, profile.maximumTelemetryAgeMs)
+            || !finiteNumber(fixType) || std::floor(fixType.toDouble()) != fixType.toDouble() || fixType.toDouble() < 0 || fixType.toDouble() > static_cast<int>(GPS_FIX_TYPE_PPP)) {
+            missing.append(PreflightCheckEngine::tr("GPS fix evidence is missing, invalid, or too old."));
+        } else if (fixType.toInt() < GPS_FIX_TYPE_3D_FIX) {
+            blocks.append(PreflightCheckEngine::tr("GPS has no usable 3D fix (code %1).").arg(fixType.toInt()));
+        } else if (fixType.toInt() == GPS_FIX_TYPE_STATIC) {
+            missing.append(PreflightCheckEngine::tr("A static GPS fix cannot establish navigation readiness for this aircraft."));
+        }
+    }
+    return item(QStringLiteral("position"), PreflightCheckEngine::tr("Positioning"),
+                PreflightCheckEngine::tr("A fresh aircraft position and a fresh GPS 3D, differential, RTK, or PPP fix are required."),
+                values, blocks, missing, warnings,
+                PreflightCheckEngine::tr("Check GPS reception and position telemetry, wait for a usable fix, and run the check again."));
 }
 
 QJsonObject healthItem(const QJsonObject &snapshot, const QString &prerequisite)
@@ -304,6 +361,7 @@ QJsonObject PreflightCheckEngine::evaluate(const QJsonObject &snapshot, const Pr
                           QJsonArray(), QStringList(), QStringList{prerequisite.isEmpty() ? PreflightCheckEngine::tr("No battery telemetry has been received.") : prerequisite},
                           QStringList(), PreflightCheckEngine::tr("Check the battery connection and wait for battery telemetry, then run the check again.")));
     }
+    items.append(positionItem(snapshot, profile, prerequisite));
     items.append(missionItem(snapshot, prerequisite));
     items.append(healthItem(snapshot, prerequisite));
 
@@ -327,7 +385,7 @@ QJsonObject PreflightCheckEngine::evaluate(const QJsonObject &snapshot, const Pr
         {QStringLiteral("profile"), QJsonObject{{QStringLiteral("id"), profile.id}, {QStringLiteral("version"), profile.version},
             {QStringLiteral("trial"), true}, {QStringLiteral("minimumBatteryPercent"), profile.minimumBatteryPercent},
             {QStringLiteral("maximumTelemetryAgeMs"), profile.maximumTelemetryAgeMs}, {QStringLiteral("packVoltageThresholdEnabled"), false}}},
-        {QStringLiteral("scope"), QJsonObject{{QStringLiteral("coveredChecks"), QJsonArray{QStringLiteral("battery"), QStringLiteral("mission"), QStringLiteral("health")}},
+        {QStringLiteral("scope"), QJsonObject{{QStringLiteral("coveredChecks"), QJsonArray{QStringLiteral("battery"), QStringLiteral("position"), QStringLiteral("mission"), QStringLiteral("health")}},
             {QStringLiteral("completePreflight"), false}}},
         {QStringLiteral("summary"), QJsonObject{{QStringLiteral("status"), status}, {QStringLiteral("statusText"), statusText(status)},
             {QStringLiteral("passedCount"), passed}, {QStringLiteral("warningCount"), warning}, {QStringLiteral("blockedCount"), blocked},

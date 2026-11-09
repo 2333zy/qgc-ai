@@ -223,6 +223,21 @@ QJsonObject AIDiagnosticContextBuilder::buildPreflightSnapshot(Vehicle *vehicle)
     });
     snapshot.insert(QStringLiteral("linkStatus"), buildLinkStatus(vehicle));
     snapshot.insert(QStringLiteral("healthAndArmingCheckReport"), buildHealthAndArmingCheckReport(vehicle));
+    const qint64 positionAge = vehicle->coordinateAgeMsecs();
+    snapshot.insert(QStringLiteral("position"), QJsonObject{
+        {QStringLiteral("source"), vehicle->coordinateSource()},
+        {QStringLiteral("coordinate"), QJsonObject{
+            {QStringLiteral("available"), positionAge >= 0},
+            {QStringLiteral("valueValid"), vehicle->coordinate().isValid()},
+            {QStringLiteral("rawValue"), _coordinateToJson(vehicle->coordinate())},
+            {QStringLiteral("freshness"), QJsonObject{
+                {QStringLiteral("state"), positionAge < 0 ? QStringLiteral("missing") : positionAge > 5000 ? QStringLiteral("stale") : QStringLiteral("fresh")},
+                {QStringLiteral("receivedAtUtc"), positionAge < 0 ? QJsonValue(QJsonValue::Null) : QJsonValue(vehicle->coordinateReceivedAt().toString(Qt::ISODateWithMs))},
+                {QStringLiteral("ageMs"), positionAge < 0 ? QJsonValue(QJsonValue::Null) : QJsonValue(positionAge)}
+            }}
+        }},
+        {QStringLiteral("gps"), factGroupToJson(vehicle->gpsFactGroup())}
+    });
     QJsonArray batteries;
     QmlObjectListModel *model = vehicle->batteries();
     for (int i = 0; i < model->count(); ++i) {

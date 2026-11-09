@@ -18981,6 +18981,18 @@ ROTATION_NONE indicates component points in direction of flight.</source>
   </context>
   <context>
     <name>PreflightCheckEngine</name>
+    <message><source>%1, %2; AMSL %3 m</source><translation>%1，%2；海拔 %3 米</translation></message>
+    <message><source>Aircraft position</source><translation>飞行器位置</translation></message>
+    <message><source>GPS fix type</source><translation>GPS 定位类型</translation></message>
+    <message><source>Visible satellites</source><translation>可见卫星数</translation></message>
+    <message><source>Horizontal dilution of precision</source><translation>水平精度因子</translation></message>
+    <message><source>Aircraft position is missing, invalid, or too old.</source><translation>飞行器位置数据缺失、无效或已过期。</translation></message>
+    <message><source>GPS fix evidence is missing, invalid, or too old.</source><translation>GPS 定位依据缺失、无效或已过期。</translation></message>
+    <message><source>GPS has no usable 3D fix (code %1).</source><translation>GPS 尚无可用的三维定位（类型代码 %1）。</translation></message>
+    <message><source>A static GPS fix cannot establish navigation readiness for this aircraft.</source><translation>静态基站定位不能证明本机已具备航线导航条件。</translation></message>
+    <message><source>Positioning</source><translation>定位状态</translation></message>
+    <message><source>A fresh aircraft position and a fresh GPS 3D, differential, RTK, or PPP fix are required.</source><translation>需要未过期的飞行器位置和 GPS 三维、差分、RTK 或 PPP 定位依据。</translation></message>
+    <message><source>Check GPS reception and position telemetry, wait for a usable fix, and run the check again.</source><translation>核查 GPS 接收及位置遥测，等待有效定位后重新检查。</translation></message>
     <message>
       <source>Unavailable</source>
       <translation>不可用</translation>
@@ -19360,8 +19372,8 @@ ROTATION_NONE indicates component points in direction of flight.</source>
       <translation>试用最低电量（%）</translation>
     </message>
     <message>
-      <source>Trial profile: battery, mission route, and flight-controller health. Other preflight and manual checks remain required. Pack voltage is checked for valid data; no voltage threshold is configured.</source>
-      <translation>试用规则覆盖电池、任务航线和飞控健康，其他飞前项目及人工检查仍需完成。整包电压仅核查数据有效性，尚未配置电压门槛。</translation>
+      <source>Trial profile: battery, positioning, mission route, and flight-controller health. Other preflight and manual checks remain required. Pack voltage is checked for valid data; no voltage threshold is configured.</source>
+      <translation>试用规则覆盖电池、定位、任务航线和飞控健康，其他飞前项目及人工检查仍需完成。整包电压仅核查数据有效性，尚未配置电压门槛。</translation>
     </message>
     <message>
       <source>%1 — passed %2, warnings %3, blocked %4, incomplete %5</source>

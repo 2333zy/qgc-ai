@@ -85,7 +85,7 @@ ColumnLayout {
 
     QGCLabel {
         Layout.fillWidth: true
-        text: qsTr("Trial profile: battery, mission route, and flight-controller health. Other preflight and manual checks remain required. Pack voltage is checked for valid data; no voltage threshold is configured.")
+        text: qsTr("Trial profile: battery, positioning, mission route, and flight-controller health. Other preflight and manual checks remain required. Pack voltage is checked for valid data; no voltage threshold is configured.")
         wrapMode: Text.WordWrap
         font.pointSize: ScreenTools.smallFontPointSize
     }

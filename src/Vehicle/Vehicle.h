@@ -469,6 +469,11 @@ public:
 
     QGeoCoordinate homePosition();
 
+    // Receipt of the message supplying coordinate(), including unchanged coordinates.
+    QDateTime coordinateReceivedAt() const { return _coordinateReceivedAt; }
+    qint64 coordinateAgeMsecs() const { return _coordinateAge.isValid() ? _coordinateAge.elapsed() : -1; }
+    QString coordinateSource() const { return _coordinateSource; }
+
     bool armed              () const{ return _armed; }
     void setArmed           (bool armed, bool showError);
     void setArmedShowError  (bool armed) { setArmed(armed, true); }
@@ -1019,6 +1024,9 @@ private:
     bool _isActiveVehicle = false;
 
     QGeoCoordinate  _coordinate;
+    QDateTime       _coordinateReceivedAt;
+    QElapsedTimer   _coordinateAge;
+    QString         _coordinateSource;
     QGeoCoordinate  _homePosition;
     QGeoCoordinate  _armedPosition;
 
