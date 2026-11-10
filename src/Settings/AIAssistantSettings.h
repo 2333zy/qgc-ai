@@ -24,4 +24,5 @@ public:
     DEFINE_SETTINGFACT(endpointUrl)
     DEFINE_SETTINGFACT(modelName)
     DEFINE_SETTINGFACT(apiKey)
+    DEFINE_SETTINGFACT(postflightAnalysisEnabled)
 };

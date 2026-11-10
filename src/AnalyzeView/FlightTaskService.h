@@ -9,6 +9,7 @@
 
 #include "PreflightCheckController.h"
 #include "FlightSessionService.h"
+#include "FlightLogAnalysisService.h"
 
 /// Application-owned preflight, mission proposals, and human-confirmed startup.
 class FlightTaskService : public QObject
@@ -19,6 +20,7 @@ class FlightTaskService : public QObject
     Q_PROPERTY(bool canConfirmMission READ canConfirmMission NOTIFY missionReadinessChanged)
     Q_PROPERTY(QVariantMap missionExecution READ missionExecution NOTIFY missionExecutionChanged)
     Q_PROPERTY(FlightSessionService *sessions READ sessions CONSTANT)
+    Q_PROPERTY(FlightLogAnalysisService *logAnalysis READ logAnalysis CONSTANT)
 
 public:
     explicit FlightTaskService(QObject *parent = nullptr);
@@ -27,6 +29,7 @@ public:
     bool canConfirmMission() const { return _preflight.canConfirmMission(); }
     QVariantMap missionExecution() const { return _missionExecution; }
     FlightSessionService *sessions() { return &_sessions; }
+    FlightLogAnalysisService *logAnalysis() { return &_logAnalysis; }
 
     // Creates a proposal only. Aircraft commands require a separate local UI confirmation.
     QVariantMap prepareMissionExecution(Vehicle *expectedVehicle);
@@ -54,6 +57,7 @@ private:
 
     PreflightCheckController _preflight;
     FlightSessionService _sessions;
+    FlightLogAnalysisService _logAnalysis;
     QPointer<Vehicle> _activeVehicle;
     QList<QMetaObject::Connection> _vehicleConnections;
     QTimer _automaticCheckTimer;

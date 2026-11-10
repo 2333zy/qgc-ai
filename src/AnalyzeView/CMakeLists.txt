@@ -29,6 +29,8 @@ target_sources(${CMAKE_PROJECT_NAME}
         FlightTelemetryRecorder.h
         FlightReportBuilder.cc
         FlightReportBuilder.h
+        FlightLogAnalysisService.cc
+        FlightLogAnalysisService.h
         AIProviderPreset.cc
         AIProviderPreset.h
         PX4DiagnosticEvidence.cc
@@ -66,6 +68,7 @@ qt_add_qml_module(AnalyzeViewModule
         AIMissionPanel.qml
         AIFlightSessionPanel.qml
         AIFlightReportPanel.qml
+        AIFlightLogAnalysisPanel.qml
         AnalyzeView.qml
         GeoTagPage.qml
         LogDownloadPage.qml

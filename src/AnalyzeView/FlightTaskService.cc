@@ -46,6 +46,7 @@ FlightTaskService::FlightTaskService(QObject *parent)
     : QObject(parent)
     , _preflight(this)
     , _sessions(this)
+    , _logAnalysis(&_sessions, this)
 {
     connect(&_preflight, &PreflightCheckController::missionReadinessChanged, this, &FlightTaskService::missionReadinessChanged);
     connect(&_preflight, &PreflightCheckController::missionReadinessChanged, this, &FlightTaskService::_refreshMissionExecution);

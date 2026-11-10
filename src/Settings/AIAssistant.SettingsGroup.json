@@ -27,6 +27,13 @@
     "default": ""
 },
 {
+    "name": "postflightAnalysisEnabled",
+    "shortDesc": "Automatic post-flight analysis",
+    "longDesc": "After an observed AI mission lands and disarms, download its ULog, analyze it locally, and send numerical evidence to the configured AI endpoint for a report.",
+    "type": "bool",
+    "default": true
+},
+{
     "name": "apiKey",
     "shortDesc": "API key",
     "longDesc": "Personal bearer token sent to the configured endpoint. Leave empty for local endpoints that do not require authentication.",
