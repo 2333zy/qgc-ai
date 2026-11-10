@@ -41,6 +41,8 @@ public:
 
 signals:
     void sessionChanged();
+    void sessionStarted(Vehicle *vehicle, const QVariantMap &session);
+    void flightLanded(Vehicle *vehicle, const QVariantMap &session);
     void recordingSaved(const QString &flightId, const QString &path);
     void reportChanged();
 

@@ -18,6 +18,7 @@
 #include <QtQuick/QQuickItem>
 #include <QtQuick/QQuickWindow>
 #include <QtTest/QTest>
+#include <QtTest/QSignalSpy>
 
 #include <cmath>
 #include <algorithm>
@@ -183,9 +184,14 @@ void FlightSessionServiceTest::_flightSessionLifecycle()
 {
     Vehicle vehicle(MAV_AUTOPILOT_PX4, MAV_TYPE_QUADROTOR);
     FlightSessionService sessions;
+    QSignalSpy started(&sessions, &FlightSessionService::sessionStarted);
+    QSignalSpy landed(&sessions, &FlightSessionService::flightLanded);
     sessions._landedStableMs = 25;
     const QString id = sessions.beginSession(&vehicle, observationRequest(), {}, {}, {});
     QVERIFY(!id.isEmpty());
+    QCOMPARE(started.count(), 1);
+    QCOMPARE(started.first().at(0).value<Vehicle*>(), &vehicle);
+    QCOMPARE(started.first().at(1).toMap().value("flightId").toString(), id);
     observedHeartbeat(vehicle, false);
     observedLandedState(vehicle, MAV_LANDED_STATE_ON_GROUND);
     QVERIFY(sessions.observing()); // A ground sample during startup must not end the attempt.
@@ -200,6 +206,7 @@ void FlightSessionServiceTest::_flightSessionLifecycle()
     QCOMPARE(sessions.currentSession().value("state").toString(), QStringLiteral("landing"));
     observedLandedState(vehicle, MAV_LANDED_STATE_ON_GROUND);
     QVERIFY(sessions.observing()); // Landing alone is insufficient while armed.
+    QVERIFY(landed.isEmpty());
     observedHeartbeat(vehicle, false);
     QVERIFY(sessions.observing()); // Wait for stable, fresh evidence.
     QTest::qWait(35);
@@ -208,10 +215,14 @@ void FlightSessionServiceTest::_flightSessionLifecycle()
     const QVariantMap ended = sessions.currentSession();
     QCOMPARE(ended.value("state").toString(), QStringLiteral("ended"));
     QCOMPARE(ended.value("outcome").toString(), QStringLiteral("landed_completion_unknown"));
+    QCOMPARE(landed.count(), 1);
+    QCOMPARE(landed.first().at(0).value<Vehicle*>(), &vehicle);
+    QCOMPARE(landed.first().at(1).toMap().value("flightId").toString(), id);
     QVERIFY(!ended.value("endedAtUtc").toString().isEmpty());
     QVERIFY(ended.value("flightDurationMs").toLongLong() >= 0);
     observedLandedState(vehicle, MAV_LANDED_STATE_IN_AIR);
     QCOMPARE(sessions.currentSession(), ended);
+    QCOMPARE(landed.count(), 1);
     QCOMPARE(sessions.history().size(), 1);
     int takeoffs = 0;
     for (const QVariant &event : ended.value("events").toList()) if (event.toMap().value("type").toString() == "takeoff") ++takeoffs;
@@ -277,6 +288,7 @@ void FlightSessionServiceTest::_flightSessionStartOutcome()
     QFETCH(bool, armSent);
     Vehicle vehicle(MAV_AUTOPILOT_PX4, MAV_TYPE_QUADROTOR);
     FlightSessionService sessions;
+    QSignalSpy landed(&sessions, &FlightSessionService::flightLanded);
     sessions._landedStableMs = 0;
     const QVariantMap request = observationRequest();
     QVERIFY(!sessions.beginSession(&vehicle, request, {}, {}, {}).isEmpty());
@@ -293,6 +305,7 @@ void FlightSessionServiceTest::_flightSessionStartOutcome()
     QCOMPARE(report.value("startupState").toString(), armSent ? QStringLiteral("unverified") : QStringLiteral("failed"));
     QVERIFY(!report.value("takeoffConfirmed").toBool());
     QVERIFY(!report.value("landingConfirmed").toBool());
+    QVERIFY(landed.isEmpty());
 }
 
 void FlightSessionServiceTest::_flightSessionConnectionIdentity()

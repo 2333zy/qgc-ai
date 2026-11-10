@@ -171,6 +171,7 @@ QString FlightSessionService::beginSession(Vehicle *vehicle, const QVariantMap &
     _event(QStringLiteral("created"), tr("Flight observation started before sending flight commands."));
     _timer.start();
     _publish();
+    emit sessionStarted(vehicle, _session);
     return flightId;
 }
 
@@ -406,6 +407,7 @@ void FlightSessionService::_evaluate()
                 }
                 _event(QStringLiteral("observation_ended"), _session.value(QStringLiteral("statusText")).toString());
                 _saveRecording();
+                if (_takeoffMs >= 0) emit flightLanded(_vehicle, _session);
             } else _setState(_takeoffMs >= 0 ? QStringLiteral("landing") : QStringLiteral("awaiting_takeoff"),
                              tr("On-ground and disarmed states observed; waiting for the stability interval."));
         } else {
