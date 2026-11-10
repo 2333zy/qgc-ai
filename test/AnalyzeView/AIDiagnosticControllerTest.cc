@@ -139,6 +139,30 @@ QJsonObject AIDiagnosticControllerTest::_immediateToolResult(AIDiagnosticControl
     return controller._executeImmediateToolCommand(command);
 }
 
+void AIDiagnosticControllerTest::_flightLogEvidenceHasNoLiveVehicleTools_test()
+{
+    LocalAIEndpoint endpoint({completion(QJsonObject{{"content", "离线日志报告"}})});
+    QVERIFY(endpoint.isListening());
+    AIDiagnosticController controller;
+    QSignalSpy answers(&controller, &AIDiagnosticController::answerReady);
+    QSignalSpy failures(&controller, &AIDiagnosticController::requestFailed);
+    const QJsonObject evidence{{"format", "qgc-ulog-analysis"}, {"schemaVersion", 1},
+        {"flightId", "history-001"}, {"metrics", QJsonObject{{"testVoltage", 15.5}}}};
+    controller.analyzeFlightLog(evidence);
+    QTRY_COMPARE_WITH_TIMEOUT(answers.count(), 1, 5000);
+    QVERIFY(failures.isEmpty());
+    QCOMPARE(endpoint.requests.size(), 1);
+    const QJsonObject request = endpoint.requests.first();
+    QVERIFY(!request.contains("tools"));
+    QVERIFY(!request.contains("tool_choice"));
+    const QJsonArray messages = request.value("messages").toArray();
+    QCOMPARE(messages.size(), 2);
+    QVERIFY(messages.last().toObject().value("content").toString().contains("history-001"));
+    QVERIFY(messages.last().toObject().value("content").toString().contains("15.5"));
+    QVERIFY(!controller._requestVehicle);
+    QCOMPARE(controller._remainingToolRounds, 0);
+}
+
 void AIDiagnosticControllerTest::_toolArgumentValidation_test()
 {
     AIDiagnosticController controller;

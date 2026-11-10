@@ -61,6 +61,7 @@ private slots:
     void _externalVisionInvalidPayload_test();
     void _externalVisionUnavailableAndUnknown_test();
     void _externalVisionRoutingAndSafety_test();
+    void _flightLogEvidenceHasNoLiveVehicleTools_test();
 
 private:
     QJsonObject _immediateToolResult(AIDiagnosticController &controller, const QString &name, const QJsonObject &arguments = QJsonObject());

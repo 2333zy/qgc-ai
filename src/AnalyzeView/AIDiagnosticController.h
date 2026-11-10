@@ -66,6 +66,7 @@ public:
 
     Q_INVOKABLE void ask(const QString &question);
     Q_INVOKABLE void askWithEvidence(const QString &question, const QString &consoleText);
+    void analyzeFlightLog(const QJsonObject &analysis, const QString &question = QString());
     Q_INVOKABLE bool isMissionExecutionRequest(const QString &question) const;
     Q_INVOKABLE void cancel();
     Q_INVOKABLE void clearConversation();
