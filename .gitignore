@@ -99,5 +99,9 @@ cpm_modules
 # screenshots, throwaway settings profiles). Never contains build inputs.
 .dev/
 
-# Independent local Flight Review repository
-/flight_review/
+# Local Flight Review runtime and packaging output
+/services/flight_review/.venv/
+/services/flight_review/build/
+/services/flight_review/dist/
+/services/flight_review/__pycache__/
+/services/flight_review/tests/__pycache__/
