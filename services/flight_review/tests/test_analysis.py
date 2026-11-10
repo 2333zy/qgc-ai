@@ -1,0 +1,85 @@
+import json
+from pathlib import Path
+import struct
+import sys
+import tempfile
+from types import SimpleNamespace
+import unittest
+
+import numpy as np
+from pyulog import ULog
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from analysis import build_analysis, exceedances, stats
+
+
+def write_sample_ulog(path):
+    """Small real-format ULog with independently known battery/landed values."""
+    content = bytearray(b"ULog\x01\x12\x35\x01" + struct.pack("<Q", 1_000_000))
+
+    def message(kind, payload):
+        content.extend(struct.pack("<HB", len(payload), ord(kind)) + payload)
+
+    message("F", b"battery_status:uint64_t timestamp;float voltage_v;float current_a;float remaining;float temperature;uint8_t warning;")
+    message("F", b"vehicle_land_detected:uint64_t timestamp;bool landed;")
+    message("A", struct.pack("<BH", 0, 1) + b"battery_status")
+    message("A", struct.pack("<BH", 0, 2) + b"vehicle_land_detected")
+    for i, voltage in enumerate([17.0, 16.0, 15.0, 14.0, 16.5]):
+        t = 1_000_000 + i*1_000_000
+        message("D", struct.pack("<HQffffB", 1, t, voltage, 2.0, 0.8-i*0.05, 25.0, 0))
+        message("D", struct.pack("<HQ?", 2, t, i in (0, 4)))
+    path.write_bytes(content)
+
+
+class AnalysisTest(unittest.TestCase):
+    def test_real_ulog_filters_ground_and_preserves_missing_items(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory)/"sample.ulg"
+            write_sample_ulog(path)
+            result, _plots = build_analysis(ULog(str(path)))
+        self.assertEqual(result["summary"]["logDurationS"], 4)
+        self.assertEqual(result["summary"]["airborneDurationS"], 3)
+        self.assertEqual(result["metrics"]["batteries"][0]["voltage_v"]["min"], 14)
+        self.assertEqual(result["metrics"]["batteries"][0]["voltage_v"]["max"], 16)
+        self.assertFalse(result["metrics"]["gps"]["available"])
+        self.assertEqual(result["dataQuality"]["state"], "partial")
+        json.dumps(result, allow_nan=False)
+
+    def test_gap_does_not_create_continuous_anomaly(self):
+        events = exceedances(np.array([0., 0.5, 10., 10.5]), np.array([6., 6., 6., 6.]),
+                             lambda v: v > 5, 2, "test", "test", {"value": 5})
+        self.assertEqual(events, [])
+
+    def test_nan_and_invalid_values_are_not_zero(self):
+        result = stats([0, 1], [np.nan, np.inf], "V", "test")
+        self.assertFalse(result["available"])
+        self.assertNotIn("min", result)
+
+    def test_yaw_wrap_and_bounded_setpoint_alignment(self):
+        def quat(degrees):
+            radians = np.deg2rad(np.array(degrees))/2
+            return {"q[0]": np.cos(radians), "q[1]": np.zeros(len(degrees)),
+                    "q[2]": np.zeros(len(degrees)), "q[3]": np.sin(radians)}
+        actual = {"timestamp": np.array([1e6, 1.1e6, 4e6]), **quat([179, 179, 179])}
+        desired = {"timestamp": np.array([1e6]),
+                   **{key.replace("q[", "q_d["): value for key, value in quat([-179]).items()}}
+        topics = [SimpleNamespace(name="vehicle_attitude", multi_id=0, data=actual),
+                  SimpleNamespace(name="vehicle_attitude_setpoint", multi_id=0, data=desired)]
+        class FakeLog:
+            start_timestamp, last_timestamp = 1_000_000, 4_000_000
+            msg_info_dict, initial_parameters = {}, {}
+            changed_parameters, logged_messages, dropouts = [], [], []
+            data_list = topics
+            def get_dataset(self, name, instance=0):
+                for topic in topics:
+                    if topic.name == name:
+                        return topic
+                raise KeyError(name)
+        report, _ = build_analysis(FakeLog())
+        yaw = report["metrics"]["attitudeTracking"]["yaw"]
+        self.assertAlmostEqual(yaw["maxAbs"], 2)
+        self.assertEqual(yaw["sampleCount"], 2)
+
+
+if __name__ == "__main__":
+    unittest.main()
