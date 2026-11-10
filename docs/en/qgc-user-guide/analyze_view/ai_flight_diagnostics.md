@@ -2,15 +2,15 @@
 
 > **Experimental / Unofficial / PX4 only:** This assistant is not part of an official QGroundControl release, does not replace the PX4 documentation or pilot judgement, and must not be used as an authority for flight safety.
 
-_AI Flight Diagnostics_ is a dedicated Analyze tool for explaining PX4 vehicle state, health information, selected read-only diagnostic evidence, and PX4 Console text that you explicitly attach.
-
-![AI Flight Diagnostics Analyze page](../../../assets/ai-assistant/ai-flight-diagnostics-analyze-en.png)
+_AI Flight Diagnostics_ lives in the main window's right sidebar and explains PX4 vehicle state, health information, selected read-only diagnostic evidence, and PX4 Console text that you explicitly attach. The sidebar also shows local preflight checks, mission confirmation, flight recording, and basic reports.
 
 ## Open the page
 
-1. Open the QGroundControl application menu.
-2. Select **Analyze Tools**.
-3. Select **AI Flight Diagnostics (PX4)**.
+Select **AI** on the flight or plan toolbar, or press **Ctrl+Shift+A**. The existing **Analyze Tools > AI Flight Diagnostics (PX4)** entry opens the same sidebar.
+
+Drag the sidebar's left edge to resize it; the preferred width is saved across restarts. Select **Collapse** or **AI** again to hide it. Reopening retains this application's conversation, draft, and attached Console evidence. Conversation state is not restored after restarting QGC. Collapsing does not cancel a running request, and existing flight recording and local checks continue.
+
+The sidebar can stay beside the flight, plan, or settings page. On a narrow window it fills the content area until collapsed. Select **Hide flight panels** to give the conversation more space. Collapsing the whole sidebar clears the mission review checkbox, so the route must be reviewed again.
 
 The compact status row shows whether a vehicle is connected, whether it is PX4, and its armed and link state.
 
@@ -60,7 +60,7 @@ REQUEST_MESSAGE and temporary SET_MESSAGE_INTERVAL always show an approval card 
 
 PX4 Console and low-privilege MAVLink requests are refused while the vehicle is armed, flying, or communication is lost. A request is bound to the vehicle active when it starts; switching or disconnecting that vehicle cancels the request and clears pending approval.
 
-The assistant cannot write parameters, change modes, calibrate sensors, modify missions, run actuator tests, arm, disarm, take off, land, or execute arbitrary shell or MAVLink commands.
+Diagnostic tools cannot write parameters, calibrate sensors, modify missions, run actuator tests, or execute arbitrary shell or MAVLink commands. Sending “执行飞行航线” enters a separate local mission confirmation flow. After checks, route review, and explicit human confirmation, the local service can request mission mode and arming, which may initiate takeoff. Collapsing the sidebar does not undo flight commands already sent.
 
 ## Data sent to the selected service
 

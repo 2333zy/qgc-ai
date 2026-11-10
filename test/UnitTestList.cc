@@ -23,6 +23,7 @@
 // #include "MavlinkLogTest.h"
 #include "LogDownloadTest.h"
 #include "AIDiagnosticControllerTest.h"
+#include "AIAssistantDockTest.h"
 #include "PreflightCheckTest.h"
 #include "FlightTaskServiceTest.h"
 #include "FlightSessionServiceTest.h"
@@ -151,6 +152,7 @@ int runTests(bool stress, QStringView unitTestOptions)
     // UT_REGISTER_TEST(MavlinkLogTest)
     UT_REGISTER_TEST(LogDownloadTest)
     UT_REGISTER_TEST(AIDiagnosticControllerTest)
+    UT_REGISTER_TEST(AIAssistantDockTest)
     UT_REGISTER_TEST(PreflightCheckTest)
     UT_REGISTER_TEST(FlightTaskServiceTest)
     UT_REGISTER_TEST(FlightSessionServiceTest)

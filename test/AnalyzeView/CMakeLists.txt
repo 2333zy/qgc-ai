@@ -10,6 +10,8 @@ target_sources(${CMAKE_PROJECT_NAME}
         MavlinkLogTest.h
         AIDiagnosticControllerTest.cc
         AIDiagnosticControllerTest.h
+        AIAssistantDockTest.cc
+        AIAssistantDockTest.h
         PreflightCheckTest.cc
         PreflightCheckTest.h
         PreflightTestHelpers.h

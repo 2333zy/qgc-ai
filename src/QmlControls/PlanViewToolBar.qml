@@ -72,7 +72,7 @@ Rectangle {
         anchors.bottomMargin:   1
         anchors.top:            parent.top
         anchors.bottom:         parent.bottom
-        anchors.right:          parent.right
+        anchors.right:          aiAssistantButton.left
         contentWidth:           toolIndicators.width
         flickableDirection:     Flickable.HorizontalFlick
 
@@ -82,6 +82,20 @@ Rectangle {
             anchors.bottom:         parent.bottom
             planMasterController:   _root.planMasterController
         }
+    }
+
+    QGCButton {
+        id: aiAssistantButton
+        objectName: "planAIAssistantButton"
+        anchors.right: parent.right
+        anchors.verticalCenter: parent.verticalCenter
+        anchors.rightMargin: ScreenTools.defaultFontPixelWidth * 0.5
+        text: qsTr("AI")
+        checkable: true
+        checked: mainWindow.aiAssistantOpen
+        onClicked: mainWindow.toggleAIAssistant()
+        ToolTip.visible: hovered
+        ToolTip.text: qsTr("AI Flight Assistant (Ctrl+Shift+A)")
     }
 
     // Small mission download progress bar

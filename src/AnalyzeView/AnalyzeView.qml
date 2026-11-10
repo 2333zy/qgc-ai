@@ -89,6 +89,10 @@ Rectangle {
                     text:               modelData.title
 
                     onClicked: {
+                        if (modelData.url.toString().endsWith("/AIDiagnosticPage.qml")) {
+                            mainWindow.showAIAssistant(true)
+                            return
+                        }
                         panelLoader.source  = modelData.url
                         panelLoader.title   = modelData.title
                         checked             = true

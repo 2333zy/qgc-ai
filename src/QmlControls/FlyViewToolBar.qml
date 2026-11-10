@@ -92,17 +92,31 @@ Rectangle {
         anchors.bottomMargin:   1
         anchors.top:            parent.top
         anchors.bottom:         parent.bottom
-        anchors.right:          parent.right
+        anchors.right:          aiAssistantButton.left
         contentWidth:           toolIndicators.width
         flickableDirection:     Flickable.HorizontalFlick
 
         FlyViewToolBarIndicators { id: toolIndicators }
     }
 
+    QGCButton {
+        id: aiAssistantButton
+        objectName: "flyAIAssistantButton"
+        anchors.right: parent.right
+        anchors.verticalCenter: parent.verticalCenter
+        anchors.rightMargin: ScreenTools.defaultFontPixelWidth * 0.5
+        text: qsTr("AI")
+        checkable: true
+        checked: mainWindow.aiAssistantOpen
+        onClicked: mainWindow.toggleAIAssistant()
+        ToolTip.visible: hovered
+        ToolTip.text: qsTr("AI Flight Assistant (Ctrl+Shift+A)")
+    }
+
     //-------------------------------------------------------------------------
     //-- Branding Logo
     Image {
-        anchors.right:          parent.right
+        anchors.right:          aiAssistantButton.left
         anchors.top:            parent.top
         anchors.bottom:         parent.bottom
         anchors.margins:        ScreenTools.defaultFontPixelHeight * 0.66

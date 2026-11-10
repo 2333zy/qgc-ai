@@ -7341,6 +7341,14 @@ Click Ok to start the auto-tuning process.
       <source>Click anywhere to hide</source>
       <translation>点击任意位置隐藏</translation>
     </message>
+    <message>
+      <source>AI</source>
+      <translation>AI</translation>
+    </message>
+    <message>
+      <source>AI Flight Assistant (Ctrl+Shift+A)</source>
+      <translation>AI 飞行助手（Ctrl+Shift+A）</translation>
+    </message>
   </context>
   <context>
     <name>FlyViewToolStripActionList</name>
@@ -10389,6 +10397,10 @@ Click Ok to start the auto-tuning process.
       <location filename="../src/UI/MainWindow.qml" line="624"/>
       <source>Additional errors received</source>
       <translation>收到其他错误</translation>
+    </message>
+    <message>
+      <source>AI Assistant</source>
+      <translation>AI 助手</translation>
     </message>
   </context>
   <context>
@@ -13703,6 +13715,14 @@ Click &apos;Ok&apos; to upload the Plan anyway.</source>
       <location filename="../src/QmlControls/PlanViewToolBar.qml" line="147"/>
       <source>Click anywhere to hide</source>
       <translation>点击任意位置隐藏</translation>
+    </message>
+    <message>
+      <source>AI</source>
+      <translation>AI</translation>
+    </message>
+    <message>
+      <source>AI Flight Assistant (Ctrl+Shift+A)</source>
+      <translation>AI 飞行助手（Ctrl+Shift+A）</translation>
     </message>
   </context>
   <context>
@@ -20199,6 +20219,28 @@ Initial wait %6 s (budget %7 s) · uncovered after first sample %8 s</source>
     <message>
       <source>Open recording file</source>
       <translation>打开本次记录文件</translation>
+    </message>
+  </context>
+  <context>
+    <name>AIAssistantDock</name>
+    <message>
+      <source>AI Flight Assistant</source>
+      <translation>AI 飞行助手</translation>
+    </message>
+    <message>
+      <source>Collapse</source>
+      <translation>收起</translation>
+    </message>
+  </context>
+  <context>
+    <name>AIAssistantView</name>
+    <message>
+      <source>Hide flight panels</source>
+      <translation>收起任务与报告</translation>
+    </message>
+    <message>
+      <source>Flight tasks and reports</source>
+      <translation>飞行任务与报告</translation>
     </message>
   </context>
 </TS>

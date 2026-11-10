@@ -137,6 +137,25 @@ ApplicationWindow {
         showTool(qsTr("Analyze Tools"), "qrc:/qml/QGroundControl/AnalyzeView/AnalyzeView.qml", "/qmlimages/Analyze.svg")
     }
 
+    readonly property bool aiAssistantOpen: aiAssistantDock.opened
+
+    function showAIAssistant(returnToWorkspace = false) {
+        if (!allowViewSwitch()) return
+        closeIndicatorDrawer()
+        if (returnToWorkspace) toolDrawer.visible = false
+        aiAssistantDock.opened = true
+    }
+
+    function toggleAIAssistant() {
+        if (aiAssistantDock.opened) aiAssistantDock.opened = false
+        else showAIAssistant()
+    }
+
+    Shortcut {
+        sequence: "Ctrl+Shift+A"
+        onActivated: mainWindow.toggleAIAssistant()
+    }
+
     function showVehicleConfig() {
         showTool(qsTr("Vehicle Configuration"), "qrc:/qml/QGroundControl/VehicleSetup/SetupView.qml", "/qmlimages/Gears.svg")
     }
@@ -263,15 +282,24 @@ ApplicationWindow {
         color:          QGroundControl.globalPalette.window
     }
 
+    Item {
+        id: workspace
+        objectName: "mainWorkspace"
+        anchors.left: parent.left
+        anchors.top: parent.top
+        anchors.bottom: parent.bottom
+        anchors.right: aiAssistantDock.opened && !aiAssistantDock.overlayMode ? aiAssistantDock.left : parent.right
+    }
+
     FlyView { 
         id:                     flyView
-        anchors.fill:           parent
+        anchors.fill:           workspace
         utmspSendActTrigger:    _utmspSendActTrigger
     }
 
     PlanView {
         id:             planView
-        anchors.fill:   parent
+        anchors.fill:   workspace
         visible:        false
     }
 
@@ -464,7 +492,8 @@ ApplicationWindow {
 
     Rectangle {
         id:             toolDrawer
-        anchors.fill:   parent
+        objectName:     "toolDrawer"
+        anchors.fill:   workspace
         visible:        false
         color:          qgcPal.window
 
@@ -496,6 +525,8 @@ ApplicationWindow {
                 id:                 toolDrawerToolbarLayout
                 anchors.leftMargin: ScreenTools.defaultFontPixelWidth
                 anchors.left:       parent.left
+                anchors.right:      toolDrawerAIButton.left
+                anchors.rightMargin: ScreenTools.defaultFontPixelWidth
                 anchors.top:        parent.top
                 anchors.bottom:     parent.bottom
                 spacing:            ScreenTools.defaultFontPixelWidth
@@ -507,8 +538,10 @@ ApplicationWindow {
 
                 QGCLabel {
                     id:             toolbarDrawerText
+                    Layout.fillWidth: true
                     text:           qsTr("Exit") + " " + toolDrawer.toolTitle
                     font.pointSize: ScreenTools.largeFontPointSize
+                    elide:          Text.ElideRight
                 }
             }
 
@@ -519,6 +552,18 @@ ApplicationWindow {
                         toolDrawer.visible = false
                     }
                 }
+            }
+
+            QGCButton {
+                id: toolDrawerAIButton
+                objectName: "toolDrawerAIAssistantButton"
+                anchors.right: parent.right
+                anchors.verticalCenter: parent.verticalCenter
+                anchors.rightMargin: ScreenTools.defaultFontPixelWidth
+                text: qsTr("AI Assistant")
+                checkable: true
+                checked: mainWindow.aiAssistantOpen
+                onClicked: mainWindow.toggleAIAssistant()
             }
         }
 
@@ -535,6 +580,14 @@ ApplicationWindow {
                 onPopout:               toolDrawer.visible = false
             }
         }
+    }
+
+    AIAssistantDock {
+        id: aiAssistantDock
+        anchors.right: parent.right
+        anchors.top: parent.top
+        anchors.bottom: parent.bottom
+        z: 1
     }
 
     //-------------------------------------------------------------------------

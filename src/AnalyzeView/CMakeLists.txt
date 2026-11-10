@@ -60,6 +60,7 @@ qt_add_qml_module(AnalyzeViewModule
     VERSION 1.0
     RESOURCE_PREFIX /qml
     QML_FILES
+        AIAssistantView.qml
         AIDiagnosticPage.qml
         AIPreflightPanel.qml
         AIMissionPanel.qml

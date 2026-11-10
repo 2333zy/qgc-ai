@@ -8,6 +8,7 @@ qt_add_qml_module(MainWindowModule
     VERSION 1.0
     RESOURCE_PREFIX /qml
     QML_FILES
+        AIAssistantDock.qml
         MainWindow.qml
     NO_PLUGIN
 )

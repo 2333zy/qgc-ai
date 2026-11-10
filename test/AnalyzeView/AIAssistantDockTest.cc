@@ -1,0 +1,250 @@
+#include "AIAssistantDockTest.h"
+
+#include "AIDiagnosticController.h"
+#include "AppSettings.h"
+#include "Fact.h"
+#include "QGCCorePlugin.h"
+#include "SettingsManager.h"
+#include <QtCore/QDir>
+#include <QtCore/QScopeGuard>
+#include <QtCore/QPointer>
+#include <QtGui/QImage>
+#include <QtQml/QQmlApplicationEngine>
+#include <QtQml/QQmlComponent>
+#include <QtQml/QQmlEngine>
+#include <QtQuick/QQuickItem>
+#include <QtQuick/QQuickWindow>
+#include <QtTest/QSignalSpy>
+#include <QtTest/QTest>
+
+namespace {
+const QByteArray hostQml = R"(
+import QtQuick
+import QGroundControl.MainWindow
+Item {
+    width: 1280; height: 800
+    Rectangle {
+        objectName: "testWorkspace"
+        anchors.left: parent.left; anchors.top: parent.top; anchors.bottom: parent.bottom
+        anchors.right: dock.opened && !dock.overlayMode ? dock.left : parent.right
+        color: "#24323d"
+        Text { anchors.centerIn: parent; text: "Flight / Plan workspace"; color: "white" }
+    }
+    AIAssistantDock {
+        id: dock
+        anchors.right: parent.right; anchors.top: parent.top; anchors.bottom: parent.bottom
+    }
+}
+)";
+
+void saveScreenshot(QQuickWindow &window, const QString &name)
+{
+    const QString output = qEnvironmentVariable("QGC_UNITTEST_OUTPUT");
+    if (!output.isEmpty()) QVERIFY(window.grabWindow().save(QDir(output).filePath(name)));
+}
+}
+
+void AIAssistantDockTest::_resizeAndRetainConversation()
+{
+    QQmlEngine engine;
+    engine.addImportPath(QStringLiteral("qrc:/qml"));
+    QSignalSpy warnings(&engine, &QQmlEngine::warnings);
+    QQmlComponent component(&engine);
+    component.setData(hostQml, QUrl(QStringLiteral("qrc:/test/AIAssistantDockHost.qml")));
+    QVERIFY2(component.isReady(), qPrintable(component.errorString()));
+    QScopedPointer<QObject> host(component.create());
+    QVERIFY2(host, qPrintable(component.errorString()));
+    QQuickItem *visual = qobject_cast<QQuickItem*>(host.data());
+    QVERIFY(visual);
+    QQuickWindow window;
+    visual->setParentItem(window.contentItem());
+    window.resize(1280, 800);
+    window.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&window));
+    auto *dock = host->findChild<QQuickItem*>(QStringLiteral("aiAssistantDock"));
+    auto *workspace = host->findChild<QQuickItem*>(QStringLiteral("testWorkspace"));
+    QVERIFY(dock && workspace);
+    QCOMPARE(dock->width(), 0.0);
+    QVERIFY(!dock->property("assistant").value<QObject*>());
+    dock->setProperty("preferredWidth", 500.0);
+    dock->setProperty("opened", true);
+    QTRY_VERIFY(dock->property("assistant").value<QObject*>());
+    QPointer<QObject> assistant = dock->property("assistant").value<QObject*>();
+    QCOMPARE(workspace->width() + dock->width(), visual->width());
+    QVERIFY(workspace->width() >= dock->property("minimumWorkspaceWidth").toDouble());
+    QObject *input = dock->findChild<QObject*>(QStringLiteral("aiQuestionInput"));
+    QObject *transcript = dock->findChild<QObject*>(QStringLiteral("aiTranscript"));
+    auto *controller = dock->findChild<AIDiagnosticController*>();
+    QVERIFY(input && transcript && controller);
+    const QString draft = QStringLiteral("帮我检查 GPS 是否异常");
+    const QString answer = QStringLiteral("测试回复 <b>原文</b>，收起后继续保留。");
+    input->setProperty("text", draft);
+    emit controller->answerReady(answer);
+    QVERIFY(transcript->property("text").toString().contains(answer));
+    const QString transcriptBefore = transcript->property("text").toString();
+    QTest::qWait(80);
+    auto *handle = dock->findChild<QQuickItem*>(QStringLiteral("aiAssistantResizeHandle"));
+    QVERIFY(handle);
+    const QPoint start = handle->mapToScene(QPointF(handle->width() / 2, 200)).toPoint();
+    const qreal widthBefore = dock->width();
+    QTest::mousePress(&window, Qt::LeftButton, Qt::NoModifier, start);
+    QTest::mouseMove(&window, start - QPoint(70, 0), 40);
+    QTest::mouseRelease(&window, Qt::LeftButton, Qt::NoModifier, start - QPoint(70, 0));
+    QTRY_VERIFY(dock->width() > widthBefore + 50);
+    QCOMPARE(workspace->width() + dock->width(), visual->width());
+    const qreal resizedWidth = dock->width();
+    QObject *missionPanel = dock->findChild<QObject*>(QStringLiteral("aiMissionPanel"));
+    QVERIFY(missionPanel);
+    missionPanel->setProperty("reviewed", true);
+    QObject *close = dock->findChild<QObject*>(QStringLiteral("closeAIAssistantButton"));
+    QVERIFY(close);
+    QVERIFY(QMetaObject::invokeMethod(close, "clicked"));
+    QCOMPARE(dock->width(), 0.0);
+    QCOMPARE(workspace->width(), visual->width());
+    QCOMPARE(dock->property("assistant").value<QObject*>(), assistant.data());
+    QVERIFY(!missionPanel->property("reviewed").toBool());
+    // A streamed answer can continue while the retained panel is collapsed.
+    emit controller->answerReady(QStringLiteral("隐藏期间收到的回复"));
+    dock->setProperty("opened", true);
+    QCOMPARE(dock->width(), resizedWidth);
+    QCOMPARE(input->property("text").toString(), draft);
+    QVERIFY(transcript->property("text").toString().startsWith(transcriptBefore));
+    QVERIFY(transcript->property("text").toString().contains(QStringLiteral("隐藏期间收到的回复")));
+    QTest::qWait(100);
+    saveScreenshot(window, QStringLiteral("ai-dock-wide.png"));
+    for (const auto &notification : warnings) {
+        for (const auto &error : notification.first().value<QList<QQmlError>>()) {
+            QVERIFY2(!error.url().fileName().startsWith(QStringLiteral("AI")), qPrintable(error.toString()));
+        }
+    }
+}
+
+void AIAssistantDockTest::_narrowLayoutAndWidthPersistence()
+{
+    QQmlEngine engine;
+    engine.addImportPath(QStringLiteral("qrc:/qml"));
+    QQmlComponent component(&engine);
+    component.setData(hostQml, QUrl(QStringLiteral("qrc:/test/AIAssistantDockHost.qml")));
+    QVERIFY2(component.isReady(), qPrintable(component.errorString()));
+    QScopedPointer<QObject> host(component.create());
+    QVERIFY2(host, qPrintable(component.errorString()));
+    auto *visual = qobject_cast<QQuickItem*>(host.data());
+    auto *dock = host->findChild<QQuickItem*>(QStringLiteral("aiAssistantDock"));
+    QVERIFY(visual && dock);
+    dock->setProperty("preferredWidth", 535.0);
+    dock->setProperty("opened", true);
+    QQuickWindow window;
+    visual->setParentItem(window.contentItem());
+    window.show();
+    for (int width : {1280, 960, 420}) {
+        visual->setWidth(width);
+        window.resize(width, 800);
+        QTest::qWait(120);
+        QVERIFY(dock->width() <= width);
+        if (width == 420) {
+            QVERIFY(dock->property("overlayMode").toBool());
+            QCOMPARE(dock->width(), qreal(width));
+        } else {
+            QVERIFY(!dock->property("overlayMode").toBool());
+            QVERIFY(width - dock->width() >= dock->property("minimumWorkspaceWidth").toDouble());
+        }
+        QObject *input = dock->findChild<QObject*>(QStringLiteral("aiQuestionInput"));
+        QVERIFY(input);
+        auto *item = qobject_cast<QQuickItem*>(input);
+        QVERIFY(item);
+        const QRectF inputRect(item->mapToScene(QPointF(0, 0)), item->size());
+        QVERIFY2(inputRect.top() >= 0 && inputRect.bottom() <= visual->height() + 1, qPrintable(QString::number(inputRect.bottom())));
+        saveScreenshot(window, QStringLiteral("ai-dock-%1.png").arg(width));
+    }
+    // Resizing the main window and collapsing must not overwrite the user's width.
+    QCOMPARE(dock->property("preferredWidth").toDouble(), 535.0);
+    host.reset();
+    QCoreApplication::processEvents();
+    QScopedPointer<QObject> reopened(component.create());
+    QVERIFY(reopened);
+    auto *newDock = reopened->findChild<QObject*>(QStringLiteral("aiAssistantDock"));
+    QVERIFY(newDock);
+    QCOMPARE(newDock->property("preferredWidth").toDouble(), 535.0);
+    QVERIFY(!newDock->property("opened").toBool());
+}
+
+void AIAssistantDockTest::_mainWindowIntegration()
+{
+    // Unit-test boot never starts LinkManager's real automatic connections.
+    Fact *prompts = SettingsManager::instance()->appSettings()->firstRunPromptIdsShown();
+    const QVariant previousPrompts = prompts->rawValue();
+    const auto restorePrompts = qScopeGuard([&] { prompts->setRawValue(previousPrompts); });
+    prompts->setRawValue(QStringLiteral("1,2"));
+    auto *core = QGCCorePlugin::instance();
+    QScopedPointer<QQmlApplicationEngine> engine(core->createQmlApplicationEngine(nullptr));
+    QSignalSpy warnings(engine.data(), &QQmlEngine::warnings);
+    core->createRootWindow(engine.data());
+    QCOMPARE(engine->rootObjects().size(), 1);
+    auto *window = qobject_cast<QQuickWindow*>(engine->rootObjects().first());
+    QVERIFY(window);
+    window->resize(1440, 900);
+    QVERIFY(QTest::qWaitForWindowExposed(window));
+    auto *dock = window->findChild<QQuickItem*>(QStringLiteral("aiAssistantDock"));
+    auto *workspace = window->findChild<QQuickItem*>(QStringLiteral("mainWorkspace"));
+    auto *flyButton = window->findChild<QQuickItem*>(QStringLiteral("flyAIAssistantButton"));
+    auto *planButton = window->findChild<QQuickItem*>(QStringLiteral("planAIAssistantButton"));
+    auto *toolDrawer = window->findChild<QQuickItem*>(QStringLiteral("toolDrawer"));
+    QVERIFY(dock && workspace && flyButton && planButton && toolDrawer);
+    QVERIFY(flyButton->isVisible());
+    QVERIFY(!planButton->isVisible());
+    QVERIFY(QMetaObject::invokeMethod(flyButton, "clicked"));
+    QTRY_VERIFY(window->property("aiAssistantOpen").toBool());
+    QTRY_VERIFY(dock->property("assistant").value<QObject*>());
+    QPointer<QObject> assistant = dock->property("assistant").value<QObject*>();
+    QCOMPARE(workspace->width() + dock->width(), window->contentItem()->width());
+    QVERIFY(QMetaObject::invokeMethod(window, "showPlanView"));
+    QVERIFY(planButton->isVisible());
+    QVERIFY(!flyButton->isVisible());
+    QVERIFY(planButton->property("checked").toBool());
+    QTest::qWait(150);
+    saveScreenshot(*window, QStringLiteral("ai-dock-plan-main-window.png"));
+
+    QObject *input = dock->findChild<QObject*>(QStringLiteral("aiQuestionInput"));
+    QObject *settingsButton = dock->findChild<QObject*>(QStringLiteral("aiSettingsButton"));
+    QVERIFY(input && settingsButton);
+    input->setProperty("text", QStringLiteral("保留输入草稿"));
+    QVERIFY(QMetaObject::invokeMethod(settingsButton, "clicked"));
+    QVERIFY(toolDrawer->isVisible());
+    QVERIFY(dock->isVisible());
+    QObject *toolAIButton = window->findChild<QObject*>(QStringLiteral("toolDrawerAIAssistantButton"));
+    QVERIFY(toolAIButton);
+    QVERIFY(QMetaObject::invokeMethod(toolAIButton, "clicked"));
+    QVERIFY(!dock->isVisible());
+    QVERIFY(toolDrawer->isVisible());
+    QVERIFY(QMetaObject::invokeMethod(toolAIButton, "clicked"));
+    QVERIFY(dock->isVisible());
+    QVERIFY(toolDrawer->isVisible());
+    QCOMPARE(dock->property("assistant").value<QObject*>(), assistant.data());
+    QCOMPARE(input->property("text").toString(), QStringLiteral("保留输入草稿"));
+    QTest::qWait(150);
+    saveScreenshot(*window, QStringLiteral("ai-dock-settings-main-window.png"));
+
+    // The old Analyze menu entry returns to the flight/plan workspace.
+    QVERIFY(QMetaObject::invokeMethod(window, "showAIAssistant", Q_ARG(QVariant, QVariant(true))));
+    QVERIFY(!toolDrawer->isVisible());
+    QVERIFY(QMetaObject::invokeMethod(window, "showFlyView"));
+    QVERIFY(flyButton->isVisible());
+    QVERIFY(window->property("aiAssistantOpen").toBool());
+    QTest::qWait(150);
+    saveScreenshot(*window, QStringLiteral("ai-dock-flight-main-window.png"));
+    window->requestActivate();
+    QTRY_VERIFY(window->isActive());
+    QTest::keyClick(window, Qt::Key_A, Qt::ControlModifier | Qt::ShiftModifier);
+    QTRY_VERIFY(!window->property("aiAssistantOpen").toBool());
+    QTest::keyClick(window, Qt::Key_A, Qt::ControlModifier | Qt::ShiftModifier);
+    QTRY_VERIFY(window->property("aiAssistantOpen").toBool());
+    QCOMPARE(dock->property("assistant").value<QObject*>(), assistant.data());
+    for (const auto &notification : warnings) {
+        for (const auto &error : notification.first().value<QList<QQmlError>>()) {
+            const QString file = error.url().fileName();
+            QVERIFY2(!file.startsWith(QStringLiteral("AI")) && file != QStringLiteral("MainWindow.qml")
+                && file != QStringLiteral("FlyViewToolBar.qml") && file != QStringLiteral("PlanViewToolBar.qml"),
+                qPrintable(error.toString()));
+        }
+    }
+}
