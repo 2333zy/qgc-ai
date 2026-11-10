@@ -98,3 +98,6 @@ cpm_modules
 # Local AI-diagnostics verification scratch space (GUI driver scripts,
 # screenshots, throwaway settings profiles). Never contains build inputs.
 .dev/
+
+# Independent local Flight Review repository
+/flight_review/
