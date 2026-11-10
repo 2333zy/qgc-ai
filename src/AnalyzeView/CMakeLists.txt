@@ -25,6 +25,8 @@ target_sources(${CMAKE_PROJECT_NAME}
         FlightTaskService.h
         FlightSessionService.cc
         FlightSessionService.h
+        FlightTelemetryRecorder.cc
+        FlightTelemetryRecorder.h
         AIProviderPreset.cc
         AIProviderPreset.h
         PX4DiagnosticEvidence.cc

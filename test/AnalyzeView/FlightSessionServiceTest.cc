@@ -8,12 +8,16 @@
 #include <QtCore/QJsonDocument>
 #include <QtCore/QUuid>
 #include <QtCore/QDir>
+#include <QtCore/QtMath>
 #include <QtGui/QImage>
 #include <QtQml/QQmlComponent>
 #include <QtQml/QQmlEngine>
 #include <QtQuick/QQuickItem>
 #include <QtQuick/QQuickWindow>
 #include <QtTest/QTest>
+
+#include <cmath>
+#include <limits>
 
 using namespace PreflightTestHelpers;
 
@@ -396,4 +400,179 @@ void FlightSessionServiceTest::_flightSessionPanelPersistenceAndLayout()
             QVERIFY2(!error.url().fileName().startsWith(QStringLiteral("AIFlightSessionPanel")), qPrintable(error.toString()));
         }
     }
+}
+
+void FlightSessionServiceTest::_flightTelemetryValues()
+{
+    FlightTelemetryRecorder recorder;
+    recorder.start("flight-1");
+    const QString received = "2026-11-10T01:02:03.004Z";
+    mavlink_message_t message{};
+    mavlink_global_position_int_t position{};
+    position.time_boot_ms = 1234;
+    position.lat = 473970000;
+    position.lon = 85455000;
+    position.alt = 488056;
+    position.relative_alt = 25000;
+    position.vx = 300;
+    position.vy = 400;
+    position.vz = -50;
+    position.hdg = 35999;
+    mavlink_msg_global_position_int_encode(1, 1, &message, &position);
+    QVERIFY(recorder.record(message, received, 10));
+    QVERIFY(recorder.record(message, received, 20)); // Unchanged values in a new received packet still count.
+    QCOMPARE(recorder.samples().size(), 2);
+    QJsonObject sample = recorder.samples().first().toObject();
+    QCOMPARE(sample.value("receivedAtUtc").toString(), received);
+    QCOMPARE(sample.value("offsetMs").toInt(), 10);
+    QCOMPARE(sample.value("flightId").toString(), QStringLiteral("flight-1"));
+    QCOMPARE(sample.value("sourceTime").toObject().value("value").toInt(), 1234);
+    QCOMPARE(sample.value("source").toObject().value("systemId").toInt(), 1);
+    QJsonObject fields = sample.value("fields").toObject();
+    QCOMPARE(fields.value("latitude").toObject().value("value").toDouble(), 47.397);
+    QCOMPARE(fields.value("altitudeAboveHome").toObject().value("value").toInt(), 25);
+    QCOMPARE(fields.value("groundSpeed").toObject().value("value").toInt(), 5);
+    QCOMPARE(fields.value("velocityDown").toObject().value("value").toDouble(), -0.5);
+
+    mavlink_attitude_t attitude{};
+    attitude.roll = qDegreesToRadians(30.0f);
+    attitude.pitch = qDegreesToRadians(-15.0f);
+    mavlink_msg_attitude_encode(1, 1, &message, &attitude);
+    QVERIFY(recorder.record(message, received, 30));
+    fields = recorder.samples().last().toObject().value("fields").toObject();
+    QVERIFY(std::abs(fields.value("roll").toObject().value("value").toDouble() - 30) < 0.001);
+    QVERIFY(std::abs(fields.value("pitch").toObject().value("value").toDouble() + 15) < 0.001);
+
+    mavlink_battery_status_t battery{};
+    for (quint16 &voltage : battery.voltages) voltage = UINT16_MAX;
+    battery.voltages[0] = 12000;
+    battery.voltages_ext[0] = 4000;
+    battery.current_battery = 250;
+    battery.battery_remaining = 0; // A real empty battery is not missing data.
+    battery.temperature = -500;
+    for (int id : {2, 7}) {
+        battery.id = id;
+        mavlink_msg_battery_status_encode(1, 1, &message, &battery);
+        QVERIFY(recorder.record(message, received, 40));
+    }
+    fields = recorder.samples().last().toObject().value("fields").toObject();
+    QCOMPARE(fields.value("batteryId").toObject().value("value").toInt(), 7);
+    QCOMPARE(fields.value("voltage").toObject().value("value").toInt(), 16);
+    QCOMPARE(fields.value("current").toObject().value("value").toDouble(), 2.5);
+    QCOMPARE(fields.value("temperature").toObject().value("value").toInt(), -5);
+    QCOMPARE(fields.value("remaining").toObject().value("state").toString(), QStringLiteral("valid"));
+    QCOMPARE(fields.value("remaining").toObject().value("value").toInt(), 0);
+    const QJsonObject sources = recorder.summary(40).value("sources").toObject();
+    QVERIFY(sources.contains("BATTERY_STATUS:2"));
+    QVERIFY(sources.contains("BATTERY_STATUS:7"));
+}
+
+void FlightSessionServiceTest::_flightTelemetryUnknownValues()
+{
+    FlightTelemetryRecorder recorder;
+    recorder.start("unknowns");
+    mavlink_message_t message{};
+    mavlink_battery_status_t battery{};
+    for (quint16 &voltage : battery.voltages) voltage = UINT16_MAX;
+    battery.battery_remaining = -1;
+    battery.current_battery = -1;
+    battery.current_consumed = -1;
+    battery.temperature = INT16_MAX;
+    mavlink_msg_battery_status_encode(1, 1, &message, &battery);
+    recorder.record(message, "test", 0);
+    QJsonObject fields = recorder.samples().last().toObject().value("fields").toObject();
+    for (const QString &key : {"voltage", "remaining", "current", "temperature", "consumedCharge", "remainingTime", "chargeState"}) {
+        QCOMPARE(fields.value(key).toObject().value("state").toString(), QStringLiteral("missing"));
+        QVERIFY(fields.value(key).toObject().value("value").isNull());
+    }
+    mavlink_attitude_t attitude{};
+    attitude.roll = std::numeric_limits<float>::quiet_NaN();
+    attitude.yaw = std::numeric_limits<float>::infinity();
+    mavlink_msg_attitude_encode(1, 1, &message, &attitude);
+    recorder.record(message, "test", 1);
+    fields = recorder.samples().last().toObject().value("fields").toObject();
+    QCOMPARE(fields.value("roll").toObject().value("state").toString(), QStringLiteral("invalid"));
+    QVERIFY(fields.value("yaw").toObject().value("value").isNull());
+    QCOMPARE(fields.value("pitch").toObject().value("value").toInt(), 0);
+
+    mavlink_gps_raw_int_t gps{};
+    gps.time_usec = std::numeric_limits<quint64>::max();
+    gps.eph = gps.epv = gps.vel = gps.cog = UINT16_MAX;
+    gps.satellites_visible = UINT8_MAX;
+    mavlink_msg_gps_raw_int_encode(1, 1, &message, &gps);
+    recorder.record(message, "test", 2);
+    fields = recorder.samples().last().toObject().value("fields").toObject();
+    QCOMPARE(fields.value("hdop").toObject().value("state").toString(), QStringLiteral("missing"));
+    QCOMPARE(recorder.samples().last().toObject().value("sourceTime").toObject().value("value").toString(),
+             QStringLiteral("18446744073709551615"));
+
+    mavlink_attitude_quaternion_t quaternion{};
+    mavlink_msg_attitude_quaternion_encode(1, 1, &message, &quaternion);
+    recorder.record(message, "test", 3);
+    fields = recorder.samples().last().toObject().value("fields").toObject();
+    QCOMPARE(fields.value("quaternionNorm").toObject().value("state").toString(), QStringLiteral("invalid"));
+}
+
+void FlightSessionServiceTest::_flightTelemetryBoundsAndFreshness()
+{
+    FlightTelemetryRecorder recorder(2);
+    recorder.start("bounded");
+    mavlink_message_t message{};
+    mavlink_attitude_t attitude{};
+    mavlink_msg_attitude_encode(1, 1, &message, &attitude);
+    for (int offset : {0, 100, 200}) QVERIFY(recorder.record(message, "test", offset));
+    QCOMPARE(recorder.samples().size(), 2);
+    QCOMPARE(recorder.summary(200).value("droppedCount").toInt(), 1);
+    QVERIFY(recorder.summary(200).value("truncated").toBool());
+    QCOMPARE(recorder.summary(1200).value("sources").toObject().value("ATTITUDE").toObject().value("state").toString(), QStringLiteral("stale"));
+    recorder.stop(250);
+    const QJsonObject frozen = recorder.summary(250);
+    QVERIFY(!recorder.record(message, "test", 300));
+    QCOMPARE(recorder.summary(10000), frozen);
+    recorder.start("next");
+    QVERIFY(recorder.samples().isEmpty());
+    QCOMPARE(recorder.summary(0).value("droppedCount").toInt(), 0);
+    QVERIFY(recorder.record(message, "test", 0));
+    QCOMPARE(recorder.samples().first().toObject().value("flightId").toString(), QStringLiteral("next"));
+
+    FlightTelemetryRecorder byteLimited(100, 1);
+    byteLimited.start("bytes");
+    QVERIFY(byteLimited.record(message, "test", 0));
+    QVERIFY(byteLimited.samples().isEmpty());
+    QCOMPARE(byteLimited.summary(0).value("droppedCount").toInt(), 1);
+}
+
+void FlightSessionServiceTest::_flightTelemetrySessionIsolation()
+{
+    Vehicle vehicle(MAV_AUTOPILOT_PX4, MAV_TYPE_QUADROTOR);
+    Vehicle other(MAV_AUTOPILOT_PX4, MAV_TYPE_QUADROTOR);
+    FlightSessionService sessions;
+    sessions._landedStableMs = 0;
+    const QString id = sessions.beginSession(&vehicle, observationRequest(), {}, {}, {});
+    QVERIFY(!id.isEmpty());
+    mavlink_message_t message{};
+    mavlink_attitude_t attitude{};
+    mavlink_msg_attitude_encode(vehicle.id(), vehicle.defaultComponentId(), &message, &attitude);
+    emit other.mavlinkMessageReceived(message);
+    QVERIFY(sessions._telemetry.samples().isEmpty());
+    mavlink_msg_attitude_encode(vehicle.id(), MAV_COMP_ID_CAMERA, &message, &attitude);
+    emit vehicle.mavlinkMessageReceived(message);
+    QVERIFY(sessions._telemetry.samples().isEmpty());
+    mavlink_msg_attitude_encode(vehicle.id(), vehicle.defaultComponentId(), &message, &attitude);
+    emit vehicle.mavlinkMessageReceived(message);
+    QCOMPARE(sessions._telemetry.samples().size(), 1);
+    sessions._linkLost = true;
+    emit vehicle.mavlinkMessageReceived(message);
+    QCOMPARE(sessions._telemetry.samples().size(), 1);
+    sessions._linkLost = false;
+    observedHeartbeat(vehicle, true);
+    observedLandedState(vehicle, MAV_LANDED_STATE_IN_AIR);
+    observedLandedState(vehicle, MAV_LANDED_STATE_ON_GROUND);
+    observedHeartbeat(vehicle, false);
+    QVERIFY(!sessions.observing());
+    const QJsonArray frozen = sessions._telemetry.samples();
+    emit vehicle.mavlinkMessageReceived(message);
+    QCOMPARE(sessions._telemetry.samples(), frozen);
+    QCOMPARE(sessions.currentSession().value("telemetry").toMap().value("sampleCount").toInt(), frozen.size());
+    QCOMPARE(frozen.first().toObject().value("flightId").toString(), id);
 }

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "MAVLinkLib.h"
+#include "FlightTelemetryRecorder.h"
 
 #include <QtCore/QElapsedTimer>
 #include <QtCore/QJsonObject>
@@ -12,7 +13,7 @@
 class Vehicle;
 
 /// Passive, application-owned observations of a confirmed mission attempt.
-/// S1 retains the last 50 sessions in memory; durable recording belongs to S2.
+/// Session metadata stays in memory; telemetry is bounded and tied to one flight.
 class FlightSessionService : public QObject
 {
     Q_OBJECT
@@ -54,6 +55,7 @@ private:
     QVariantMap _session;
     QVariantMap _lastPublished;
     QVariantList _history;
+    FlightTelemetryRecorder _telemetry;
     QPointer<Vehicle> _vehicle;
     QList<QMetaObject::Connection> _connections;
     QTimer _timer;

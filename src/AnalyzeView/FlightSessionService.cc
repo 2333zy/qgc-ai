@@ -67,6 +67,7 @@ QString FlightSessionService::beginSession(Vehicle *vehicle, const QVariantMap &
     _vehicleUid = vehicle->vehicleUID();
     _observing = true;
     const QString flightId = QUuid::createUuid().toString(QUuid::WithoutBraces);
+    _telemetry.start(flightId);
     const QString now = utcNow();
     _session = {
         {QStringLiteral("schemaVersion"), 1}, {QStringLiteral("flightId"), flightId},
@@ -172,6 +173,7 @@ void FlightSessionService::_observeTelemetry(const mavlink_message_t &message)
     if (!_observing || !_vehicle || _linkLost || message.sysid != _vehicle->id()
         || message.compid != _vehicle->defaultComponentId()) return;
     const qint64 now = _clock.elapsed();
+    _telemetry.record(message, utcNow(), now);
     if (message.msgid == MAVLINK_MSG_ID_HEARTBEAT) {
         mavlink_heartbeat_t heartbeat{};
         mavlink_msg_heartbeat_decode(&message, &heartbeat);
@@ -308,6 +310,7 @@ void FlightSessionService::_evaluate()
             if (_endCandidateMs < 0) _endCandidateMs = now;
             if (now - _endCandidateMs >= _landedStableMs) {
                 _observing = false;
+                _telemetry.stop(now);
                 _timer.stop();
                 _session.insert(QStringLiteral("observing"), false);
                 _session.insert(QStringLiteral("observationEndedAtUtc"), utcNow());
@@ -361,6 +364,7 @@ void FlightSessionService::_finishUnknown(const QString &reason)
     if (!_observing) return;
     _interrupt(reason, true);
     _observing = false;
+    _telemetry.stop(_clock.elapsed());
     _session.insert(QStringLiteral("observing"), false);
     _session.insert(QStringLiteral("outcome"), QStringLiteral("unknown"));
     _session.insert(QStringLiteral("observationEndedAtUtc"), utcNow());
@@ -398,6 +402,7 @@ void FlightSessionService::_event(const QString &type, const QString &text, cons
 
 void FlightSessionService::_publish()
 {
+    if (!_session.isEmpty()) _session.insert(QStringLiteral("telemetry"), _telemetry.summary(_clock.elapsed()).toVariantMap());
     if (_session == _lastPublished) return;
     _lastPublished = _session;
     if (!_history.isEmpty()) _history.last() = _session;
