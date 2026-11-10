@@ -8,6 +8,7 @@
 #include <QtCore/QObject>
 #include <QtCore/QPointer>
 #include <QtCore/QTimer>
+#include <QtCore/QThreadPool>
 #include <QtCore/QVariantMap>
 
 class Vehicle;
@@ -34,9 +35,11 @@ public:
     void updateStartup(const QString &requestId, const QString &state, const QString &text, bool armCommandSent = false);
     static QString routeContentHash(const QJsonObject &mission);
     Q_INVOKABLE void endObservation(const QString &flightId);
+    Q_INVOKABLE void retrySave(const QString &flightId);
 
 signals:
     void sessionChanged();
+    void recordingSaved(const QString &flightId, const QString &path);
 
 private:
     friend class FlightTaskServiceTest;
@@ -51,11 +54,15 @@ private:
     void _setState(const QString &state, const QString &text);
     void _event(const QString &type, const QString &text, const QVariantMap &data = {});
     void _publish();
+    void _saveRecording();
+    void _updateStorage(const QString &flightId, const QVariantMap &result);
 
     QVariantMap _session;
     QVariantMap _lastPublished;
     QVariantList _history;
     FlightTelemetryRecorder _telemetry;
+    QThreadPool _saveThreadPool;
+    QString _storageDirectory;
     QPointer<Vehicle> _vehicle;
     QList<QMetaObject::Connection> _connections;
     QTimer _timer;

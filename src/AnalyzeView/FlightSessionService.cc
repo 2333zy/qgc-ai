@@ -1,16 +1,24 @@
 #include "FlightSessionService.h"
 
 #include "AIDiagnosticContextBuilder.h"
+#include "AppSettings.h"
 #include "FirmwarePlugin.h"
 #include "MissionManager.h"
+#include "SettingsManager.h"
 #include "Vehicle.h"
 #include "VehicleLinkManager.h"
 
 #include <QtCore/QCryptographicHash>
 #include <QtCore/QDateTime>
+#include <QtCore/QDir>
+#include <QtCore/QFileInfo>
+#include <QtCore/QFutureWatcher>
 #include <QtCore/QJsonArray>
 #include <QtCore/QJsonDocument>
+#include <QtCore/QSaveFile>
 #include <QtCore/QUuid>
+#include <QtCore/QUrl>
+#include <QtConcurrent/QtConcurrentRun>
 
 #include <utility>
 
@@ -20,11 +28,51 @@ bool starting(const QString &state)
 {
     return state == QStringLiteral("setting_mode") || state == QStringLiteral("arming") || state == QStringLiteral("waiting_takeoff");
 }
+
+QVariantMap writeRecording(const QString &path, QJsonObject record)
+{
+    QVariantMap result{{QStringLiteral("storage"), QStringLiteral("error")}, {QStringLiteral("recordPath"), path}};
+    const auto fail = [&result](const QString &text) {
+        result.remove(QStringLiteral("savedAtUtc"));
+        result.insert(QStringLiteral("saveError"), text);
+        return result;
+    };
+    if (path.isEmpty()) return fail(FlightSessionService::tr("The QGC data save directory is not configured."));
+    if (!QDir().mkpath(QFileInfo(path).absolutePath())) {
+        return fail(FlightSessionService::tr("The flight-record directory could not be created."));
+    }
+    if (QFileInfo::exists(path)) return fail(FlightSessionService::tr("A flight-record file already exists at this path; it was not overwritten."));
+    QSaveFile file(path);
+    // Never fall back to direct writing: an incomplete JSON must not look saved.
+    file.setDirectWriteFallback(false);
+    if (!file.open(QIODevice::WriteOnly)) return fail(file.errorString());
+    const QString savedAt = utcNow();
+    result.insert(QStringLiteral("savedAtUtc"), savedAt);
+    record.insert(QStringLiteral("savedAtUtc"), savedAt);
+    QJsonObject session = record.value(QStringLiteral("session")).toObject();
+    session.insert(QStringLiteral("storage"), QStringLiteral("saved"));
+    session.insert(QStringLiteral("recordPath"), path);
+    session.insert(QStringLiteral("savedAtUtc"), savedAt);
+    session.remove(QStringLiteral("saveError"));
+    record.insert(QStringLiteral("session"), session);
+    const QByteArray data = QJsonDocument(record).toJson(QJsonDocument::Compact) + '\n';
+    if (file.write(data) != data.size()) {
+        const QString error = file.errorString();
+        file.cancelWriting();
+        return fail(error);
+    }
+    if (!file.commit()) return fail(file.errorString());
+    result.insert(QStringLiteral("storage"), QStringLiteral("saved"));
+    result.insert(QStringLiteral("recordDirectoryUrl"), QUrl::fromLocalFile(QFileInfo(path).absolutePath()).toString());
+    result.insert(QStringLiteral("saveError"), QString());
+    return result;
+}
 } // namespace
 
 FlightSessionService::FlightSessionService(QObject *parent)
     : QObject(parent)
 {
+    _saveThreadPool.setMaxThreadCount(1);
     _timer.setInterval(250);
     connect(&_timer, &QTimer::timeout, this, &FlightSessionService::_evaluate);
 }
@@ -333,6 +381,7 @@ void FlightSessionService::_evaluate()
                                       : tr("Mission start ended before takeoff; on-ground and disarmed states were confirmed."));
                 }
                 _event(QStringLiteral("observation_ended"), _session.value(QStringLiteral("statusText")).toString());
+                _saveRecording();
             } else _setState(_takeoffMs >= 0 ? QStringLiteral("landing") : QStringLiteral("awaiting_takeoff"),
                              tr("On-ground and disarmed states observed; waiting for the stability interval."));
         } else {
@@ -370,6 +419,7 @@ void FlightSessionService::_finishUnknown(const QString &reason)
     _session.insert(QStringLiteral("observationEndedAtUtc"), utcNow());
     _event(QStringLiteral("observation_ended"), reason);
     _detachVehicle();
+    _saveRecording();
     _publish();
 }
 
@@ -378,6 +428,64 @@ void FlightSessionService::endObservation(const QString &flightId)
     if (!_observing || flightId.isEmpty() || flightId != _session.value(QStringLiteral("flightId")).toString()
         || starting(_session.value(QStringLiteral("startupState")).toString())) return;
     _finishUnknown(tr("Observation was ended by the user. This does not stop or control the aircraft; the flight outcome remains unknown."));
+}
+
+void FlightSessionService::retrySave(const QString &flightId)
+{
+    if (!_observing && !flightId.isEmpty() && flightId == _session.value(QStringLiteral("flightId")).toString()
+        && _session.value(QStringLiteral("storage")).toString() == QStringLiteral("error")) _saveRecording();
+}
+
+void FlightSessionService::_saveRecording()
+{
+    if (_observing || _session.isEmpty()) return;
+    const QString storage = _session.value(QStringLiteral("storage")).toString();
+    if (storage == QStringLiteral("saving") || storage == QStringLiteral("saved")) return;
+    const QString flightId = _session.value(QStringLiteral("flightId")).toString();
+    QString directory = _storageDirectory;
+    if (directory.isEmpty()) {
+        const QString root = SettingsManager::instance()->appSettings()->savePath()->rawValue().toString();
+        if (!root.isEmpty()) directory = QDir(root).filePath(QStringLiteral("FlightRecords"));
+    }
+    const QString path = directory.isEmpty() ? QString() : QDir(directory).absoluteFilePath(flightId + QStringLiteral(".json"));
+    // Freeze everything before notifications: a listener may begin the next flight.
+    _session.insert(QStringLiteral("telemetry"), _telemetry.summary(_clock.elapsed()).toVariantMap());
+    const QJsonObject record{{QStringLiteral("schemaVersion"), 1}, {QStringLiteral("format"), QStringLiteral("qgc-flight-record")},
+        {QStringLiteral("flightId"), flightId},
+        {QStringLiteral("timeSemantics"), QStringLiteral("UTC and offsets are QGC receive times; sourceTime is preserved separately, without assuming clock alignment.")},
+        {QStringLiteral("validitySemantics"), QStringLiteral("Field validity checks protocol values and numeric format, not flight health or positioning quality. Raw arrays preserve protocol sentinels.")},
+        {QStringLiteral("session"), QJsonObject::fromVariantMap(_session)}, {QStringLiteral("samples"), _telemetry.samples()}};
+    auto *watcher = new QFutureWatcher<QVariantMap>(this);
+    connect(watcher, &QFutureWatcher<QVariantMap>::finished, this, [this, watcher, flightId] {
+        const QVariantMap result = watcher->result();
+        watcher->deleteLater();
+        _updateStorage(flightId, result);
+        if (result.value(QStringLiteral("storage")).toString() == QStringLiteral("saved")) {
+            emit recordingSaved(flightId, result.value(QStringLiteral("recordPath")).toString());
+        }
+    });
+    _updateStorage(flightId, {{QStringLiteral("storage"), QStringLiteral("saving")},
+                              {QStringLiteral("recordPath"), path}, {QStringLiteral("saveError"), QString()}});
+    watcher->setFuture(QtConcurrent::run(&_saveThreadPool, [path, record] { return writeRecording(path, record); }));
+}
+
+void FlightSessionService::_updateStorage(const QString &flightId, const QVariantMap &result)
+{
+    const auto merge = [&result](QVariantMap &session) {
+        for (auto it = result.cbegin(); it != result.cend(); ++it) session.insert(it.key(), it.value());
+    };
+    for (int index = 0; index < _history.size(); ++index) {
+        QVariantMap entry = _history.at(index).toMap();
+        if (entry.value(QStringLiteral("flightId")).toString() == flightId) {
+            merge(entry);
+            _history[index] = entry;
+            break;
+        }
+    }
+    if (_session.value(QStringLiteral("flightId")).toString() == flightId) {
+        merge(_session);
+        _publish();
+    } else emit sessionChanged(); // Completion of an older save must not alter the active flight.
 }
 
 void FlightSessionService::_setState(const QString &state, const QString &text)

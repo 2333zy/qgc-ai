@@ -10,6 +10,7 @@ Rectangle {
     id: root
     property var sessionService: QGroundControl.flightTaskService.sessions
     readonly property var session: sessionService.currentSession
+    readonly property var telemetry: session.telemetry || ({})
     readonly property bool startupInProgress: session.startupState === "setting_mode"
         || session.startupState === "arming" || session.startupState === "waiting_takeoff"
     property bool detailsExpanded: false
@@ -87,6 +88,58 @@ Rectangle {
             onClicked: root.detailsExpanded = !root.detailsExpanded
         }
 
+        QGCLabel {
+            objectName: "flightTelemetryCount"
+            Layout.fillWidth: true
+            text: qsTr("Telemetry samples: %1").arg(root.telemetry.sampleCount || 0)
+            textFormat: Text.PlainText
+            wrapMode: Text.WordWrap
+        }
+
+        QGCLabel {
+            Layout.fillWidth: true
+            visible: !!root.telemetry.truncated
+            text: qsTr("The recording limit was reached; %1 samples were not stored.").arg(root.telemetry.droppedCount || 0)
+            textFormat: Text.PlainText
+            wrapMode: Text.WordWrap
+            color: panelPalette.warningText
+        }
+
+        QGCLabel {
+            objectName: "flightRecordStorage"
+            Layout.fillWidth: true
+            text: root.session.storage === "saved" ? qsTr("Flight data saved to a local file.")
+                : root.session.storage === "saving" ? qsTr("Saving flight data…")
+                : root.session.storage === "error" ? qsTr("Save failed: %1").arg(root.session.saveError || "")
+                : qsTr("Recording in memory; data will be saved when observation ends.")
+            textFormat: Text.PlainText
+            wrapMode: Text.WrapAnywhere
+            color: root.session.storage === "error" ? panelPalette.warningText : panelPalette.text
+        }
+
+        QGCLabel {
+            objectName: "flightRecordPath"
+            Layout.fillWidth: true
+            visible: !!root.session.recordPath
+            text: qsTr("File: %1").arg(root.session.recordPath || "")
+            textFormat: Text.PlainText
+            wrapMode: Text.WrapAnywhere
+            font.pointSize: ScreenTools.smallFontPointSize
+        }
+
+        QGCButton {
+            objectName: "retryFlightRecordSaveButton"
+            visible: root.session.storage === "error" && !root.session.observing
+            text: qsTr("Retry saving")
+            onClicked: root.sessionService.retrySave(root.session.flightId)
+        }
+
+        QGCButton {
+            visible: root.session.storage === "saved"
+            text: qsTr("Open saved folder")
+            onClicked: Qt.openUrlExternally(root.session.recordDirectoryUrl)
+        }
+
         ColumnLayout {
             Layout.fillWidth: true
             visible: root.detailsExpanded
@@ -155,7 +208,7 @@ Rectangle {
 
         QGCLabel {
             Layout.fillWidth: true
-            text: qsTr("Flight sessions remain available when this page is closed, until QGC exits.")
+            text: qsTr("Closing this page keeps recording. Data is saved when observation ends; restarting QGC does not restore an unfinished flight.")
             textFormat: Text.PlainText
             wrapMode: Text.WordWrap
             font.pointSize: ScreenTools.smallFontPointSize

@@ -159,7 +159,7 @@ bool FlightTelemetryRecorder::record(const mavlink_message_t &message, const QSt
         name = QStringLiteral("HEARTBEAT");
         fields = {{"armed", static_cast<bool>(value.base_mode & MAV_MODE_FLAG_SAFETY_ARMED)},
                   {"baseMode", number(value.base_mode, "MAV_MODE_FLAG")}, {"customMode", number(value.custom_mode, "firmware_mode")},
-                  {"systemStatus", number(value.system_status, "MAV_STATE")}};
+                  {"systemStatus", number(value.system_status, "MAV_STATE", true, value.system_status < MAV_STATE_ENUM_END)}};
         break;
     }
     case MAVLINK_MSG_ID_EXTENDED_SYS_STATE: {
@@ -177,7 +177,8 @@ bool FlightTelemetryRecorder::record(const mavlink_message_t &message, const QSt
         mavlink_msg_mission_current_decode(&message, &value);
         name = QStringLiteral("MISSION_CURRENT");
         fields = {{"sequence", number(value.seq, "1")}, {"total", number(value.total, "1", value.total != 0)},
-                  {"missionState", number(value.mission_state, "MISSION_STATE", value.mission_state != MISSION_STATE_UNKNOWN)},
+                  {"missionState", number(value.mission_state, "MISSION_STATE", value.mission_state != MISSION_STATE_UNKNOWN,
+                                          value.mission_state < MISSION_STATE_ENUM_END)},
                   {"missionId", number(value.mission_id, "1", value.mission_id != 0)}};
         break;
     }
@@ -196,7 +197,7 @@ bool FlightTelemetryRecorder::record(const mavlink_message_t &message, const QSt
         const QByteArray bytes(value.text, sizeof(value.text));
         const int terminator = bytes.indexOf('\0');
         const QByteArray text = terminator < 0 ? bytes : bytes.left(terminator);
-        fields = {{"severity", number(value.severity, "MAV_SEVERITY")}, {"text", QString::fromUtf8(text)},
+        fields = {{"severity", number(value.severity, "MAV_SEVERITY", true, value.severity < MAV_SEVERITY_ENUM_END)}, {"text", QString::fromUtf8(text)},
                   {"textBytesBase64", QString::fromLatin1(text.toBase64())},
                   {"id", number(value.id, "1")}, {"chunkSequence", number(value.chunk_seq, "1")},
                   {"chunkTerminated", terminator >= 0}};

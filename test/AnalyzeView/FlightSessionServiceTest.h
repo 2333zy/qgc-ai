@@ -1,6 +1,7 @@
 #pragma once
 
 #include "UnitTest.h"
+#include <QtCore/QTemporaryDir>
 
 class FlightTaskService;
 
@@ -8,6 +9,8 @@ class FlightSessionServiceTest : public UnitTest
 {
     Q_OBJECT
 private slots:
+    void init() override;
+    void cleanup() override;
     void _flightSessionBinding();
     void _flightSessionRouteIdentity();
     void _flightSessionLifecycle();
@@ -21,6 +24,12 @@ private slots:
     void _flightTelemetryUnknownValues();
     void _flightTelemetryBoundsAndFreshness();
     void _flightTelemetrySessionIsolation();
+    void _flightRecordEndSave();
+    void _flightRecordSaveFailureAndRetry();
+    void _flightRecordConsecutiveSaves();
+    void _flightRecordInterruptedSave();
 private:
     bool _prepareReady(FlightTaskService &service, bool withSpeedSetting = false);
+    QTemporaryDir _recordsDirectory;
+    QString _previousSavePath;
 };

@@ -19744,8 +19744,8 @@ Route fingerprint: %4</source>
 航线指纹：%4</translation>
     </message>
     <message>
-      <source>Flight sessions remain available when this page is closed, until QGC exits.</source>
-      <translation>关闭此页面后仍保留飞行会话，退出 QGC 后清除。</translation>
+      <source>Closing this page keeps recording. Data is saved when observation ends; restarting QGC does not restore an unfinished flight.</source>
+      <translation>关闭此页面后继续记录，观测结束后保存。重启 QGC 不会恢复尚未结束的飞行记录。</translation>
     </message>
     <message>
       <source>Mission completion: explicitly confirmed by the flight controller</source>
@@ -19787,9 +19787,57 @@ Observation ended: %3</source>
       <source>End observation (does not stop the aircraft)</source>
       <translation>结束观测（不会停止飞机）</translation>
     </message>
+    <message>
+      <source>Telemetry samples: %1</source>
+      <translation>遥测样本：%1 条</translation>
+    </message>
+    <message>
+      <source>The recording limit was reached; %1 samples were not stored.</source>
+      <translation>已达到记录上限，另有 %1 条样本未保存，数据不完整。</translation>
+    </message>
+    <message>
+      <source>Flight data saved to a local file.</source>
+      <translation>飞行数据已保存到本地文件。</translation>
+    </message>
+    <message>
+      <source>Saving flight data…</source>
+      <translation>正在保存飞行数据…</translation>
+    </message>
+    <message>
+      <source>Save failed: %1</source>
+      <translation>保存失败：%1</translation>
+    </message>
+    <message>
+      <source>Recording in memory; data will be saved when observation ends.</source>
+      <translation>正在内存中记录，观测结束后自动保存。</translation>
+    </message>
+    <message>
+      <source>File: %1</source>
+      <translation>文件：%1</translation>
+    </message>
+    <message>
+      <source>Retry saving</source>
+      <translation>重新保存</translation>
+    </message>
+    <message>
+      <source>Open saved folder</source>
+      <translation>打开保存目录</translation>
+    </message>
   </context>
   <context>
     <name>FlightSessionService</name>
+    <message>
+      <source>The QGC data save directory is not configured.</source>
+      <translation>尚未配置 QGC 数据保存目录。</translation>
+    </message>
+    <message>
+      <source>The flight-record directory could not be created.</source>
+      <translation>无法创建飞行记录目录，请检查保存位置与磁盘权限。</translation>
+    </message>
+    <message>
+      <source>A flight-record file already exists at this path; it was not overwritten.</source>
+      <translation>此路径已存在飞行记录文件，未覆盖原文件。</translation>
+    </message>
     <message>
       <source>Flight session created; waiting for takeoff confirmation.</source>
       <translation>飞行会话已创建，等待起飞确认。</translation>
