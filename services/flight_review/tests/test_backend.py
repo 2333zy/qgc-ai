@@ -1,4 +1,5 @@
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -18,9 +19,20 @@ class BackendTest(unittest.TestCase):
         repository = service.parents[1]
         with tempfile.TemporaryDirectory() as directory:
             output = Path(directory)
-            process = subprocess.Popen([sys.executable, str(service/"backend.py"),
-                                        "--flight-review-root", str(repository/"flight_review"),
-                                        "--storage-dir", str(output/"storage")],
+            bundle_path = os.environ.get("QGC_FLIGHT_REVIEW_TEST_BUNDLE")
+            environment = dict(os.environ)
+            if bundle_path:
+                bundle = Path(bundle_path).resolve()
+                command = [str(bundle/"FlightReviewBackend.exe")]
+                upstream = bundle/"flight_review"
+                environment["PATH"] = str(Path(os.environ.get("SYSTEMROOT", "C:/Windows"))/"System32")
+                environment.pop("PYTHONHOME", None)
+                environment.pop("PYTHONPATH", None)
+            else:
+                command, upstream = [sys.executable, str(service/"backend.py")], repository/"flight_review"
+            process = subprocess.Popen(command + ["--flight-review-root", str(upstream),
+                                                  "--storage-dir", str(output/"storage")],
+                                       cwd=output, env=environment,
                                        stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
                                        encoding="utf-8", errors="replace")
             ready, transcript = [], []

@@ -6,6 +6,7 @@ import argparse
 from concurrent.futures import ThreadPoolExecutor
 import contextlib
 import hashlib
+import importlib.util
 import json
 import os
 from pathlib import Path
@@ -21,7 +22,12 @@ def configure_upstream(upstream_root, storage_directory):
     if not (app/"plot_app"/"main.py").is_file():
         raise RuntimeError("Flight Review source is missing. Run git submodule update --init --recursive flight_review")
     sys.path[:0] = [str(app), str(app/"plot_app")]
-    import config
+    # Explicit source loading also preserves config.py's relative file lookups
+    # in a frozen Windows build, where normal imports otherwise live in _internal.
+    config_spec = importlib.util.spec_from_file_location("config", app/"plot_app"/"config.py")
+    config = importlib.util.module_from_spec(config_spec)
+    sys.modules["config"] = config
+    config_spec.loader.exec_module(config)
     storage = Path(storage_directory).resolve()
     # The pinned upstream does not expose an environment override. Keep writes in
     # user data so a packaged application also works under read-only Program Files.
@@ -62,6 +68,8 @@ def main():
     from pyulog.px4_events import PX4Events
     from analysis import build_analysis, render_charts
     from helper import get_log_filename, validate_log_id
+    from tornado_handlers.download import DownloadHandler
+    from tornado_handlers.three_d import ThreeDHandler
 
     pool = ThreadPoolExecutor(max_workers=1)
     results_directory = storage/"analysis"
@@ -80,7 +88,7 @@ def main():
             decoder = PX4Events()
             decoder.set_default_json_definitions_cb(lambda _already_loaded: None)
             decoded = decoder.get_logged_events(ulog)
-            if any(d.name == "event" for d in ulog.data_list) and not decoded:
+            if any(d.name == "event" for d in ulog.data_list) and (not decoded or any("Unknown event with ID" in item[2] for item in decoded)):
                 event_error = "事件定义不完整，部分 event 尚未解码；保留原始日志供查看。"
         except Exception as error:
             event_error = str(error)
@@ -147,6 +155,7 @@ def main():
             return super().validate_absolute_path(root, absolute_path)
 
     patterns = [(r"/api/v1/health", HealthHandler), (r"/api/v1/analyze", AnalyzeHandler),
+                (r"/download", DownloadHandler), (r"/3d", ThreeDHandler),
                 (r"/analysis/(.*)", ValidatedStaticHandler, {"path": str(results_directory)}),
                 (r"/", web.RedirectHandler, {"url": "/api/v1/health"})]
     applications = {"/plot_app": Application(DirectoryHandler(filename=str(app/"plot_app")))}
