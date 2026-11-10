@@ -21,6 +21,8 @@ private slots:
     void _enforcedQGCChecklist();
     void _missionStartIsConfirmedByTelemetry_data();
     void _missionStartIsConfirmedByTelemetry();
+    void _missionStartHomeUpdateAfterArming_data();
+    void _missionStartHomeUpdateAfterArming();
     void _missionStartFailure_data();
     void _missionStartFailure();
     void _missionStartInterrupted_data();

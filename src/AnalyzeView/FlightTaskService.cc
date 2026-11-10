@@ -90,7 +90,9 @@ void FlightTaskService::_activeVehicleChanged(Vehicle *vehicle)
         if (inProgress) _interruptMissionStart(tr("Mission synchronization interrupted mission start."));
     }));
     _vehicleConnections.append(connect(vehicle, &Vehicle::homePositionChanged, this, [this] {
-        _interruptMissionStart(tr("The Home point changed during mission start."));
+        // After the one-shot arming request, Home updates are recorded by the
+        // session. Continue observing actual takeoff; no further command is sent.
+        if (!_armCommandSent) _interruptMissionStart(tr("The Home point changed during mission start."));
     }));
     _vehicleConnections.append(connect(vehicle, &Vehicle::checkListStateChanged, this, &FlightTaskService::_refreshMissionExecution));
     _vehicleConnections.append(connect(vehicle->vehicleLinkManager(), &VehicleLinkManager::communicationLostChanged, this, [this](bool lost) {
@@ -349,7 +351,9 @@ QStringList FlightTaskService::_startProblems(bool evaluatePreflight) const
     const auto homeCoordinate = [](const QJsonObject &value) {
         return value.value(QStringLiteral("home")).toObject().value(QStringLiteral("coordinate")).toObject().value(QStringLiteral("rawValue"));
     };
-    if (homeCoordinate(snapshot) != homeCoordinate(_missionSnapshot)) reasons.append(tr("The Home point changed during mission start."));
+    if (!_armCommandSent && homeCoordinate(snapshot) != homeCoordinate(_missionSnapshot)) {
+        reasons.append(tr("The Home point changed during mission start."));
+    }
     if (evaluatePreflight) {
         // Expected mode changes expire the saved report. Before arming, independently
         // evaluate all live rules using the current profile and original route binding.

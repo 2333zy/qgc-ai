@@ -318,6 +318,61 @@ void FlightTaskServiceTest::_missionStartIsConfirmedByTelemetry()
     QCOMPARE(_mockLink->receivedMavCommandCount(MAV_CMD_COMPONENT_ARM_DISARM), 1);
 }
 
+void FlightTaskServiceTest::_missionStartHomeUpdateAfterArming_data()
+{
+    QTest::addColumn<bool>("duringArming");
+    QTest::newRow("arming") << true;
+    QTest::newRow("waiting-for-takeoff") << false;
+}
+
+void FlightTaskServiceTest::_missionStartHomeUpdateAfterArming()
+{
+    QFETCH(bool, duringArming);
+    _connectMockLink();
+    FlightTaskService service;
+    QVERIFY2(_prepareReady(service), qPrintable(QJsonDocument(QJsonObject::fromVariantMap(service.missionReadiness())).toJson()));
+    const QVariantMap proposal = service.prepareMissionExecution(_vehicle);
+    const QString id = proposal.value("requestId").toString();
+    const QGeoCoordinate originalHome = _vehicle->homePosition();
+    bool homeReceived = false;
+    const auto updateHome = [&] {
+        homeReceived = provideHomeTelemetry(_vehicle, _mockLink,
+            qRound(originalHome.latitude() * 1e7) + 5, qRound(originalHome.longitude() * 1e7),
+            qRound(originalHome.altitude() * 1000) + 100);
+    };
+    QStringList startupStates;
+    connect(&service, &FlightTaskService::missionExecutionChanged, &service, [&] {
+        const QString state = service.missionExecution().value("state").toString();
+        startupStates.append(state);
+        // Exercise Home arriving as soon as the arm request is committed, before
+        // armed telemetry can move the startup state to waiting_takeoff.
+        if (duringArming && state == "arming" && !homeReceived) updateHome();
+    });
+    service.confirmMissionExecution(id);
+    QTRY_COMPARE_WITH_TIMEOUT(service.missionExecution().value("state").toString(), QStringLiteral("waiting_takeoff"), 5000);
+    if (!duringArming) updateHome();
+    QVERIFY(homeReceived);
+    service._advanceMissionStart(); // Also exercises the snapshot comparison.
+    QCOMPARE(service.missionExecution().value("state").toString(), QStringLiteral("waiting_takeoff"));
+    QVERIFY(service.sessions()->currentSession().value("homeReferenceChanged").toBool());
+    QCOMPARE(service.missionExecution().value("home"), proposal.value("home"));
+    QCOMPARE(service.sessions()->currentSession().value("startupState").toString(), QStringLiteral("waiting_takeoff"));
+    QVERIFY(!startupStates.contains("unverified"));
+    QVERIFY(!startupStates.contains("started")); // Home changes alone never confirm takeoff.
+    QCOMPARE(_mockLink->receivedMavCommandCount(MAV_CMD_COMPONENT_ARM_DISARM), 1);
+
+    mavlink_message_t message{};
+    mavlink_extended_sys_state_t flightState{};
+    flightState.landed_state = MAV_LANDED_STATE_IN_AIR;
+    mavlink_msg_extended_sys_state_encode(_vehicle->id(), MAV_COMP_ID_AUTOPILOT1, &message, &flightState);
+    QVERIFY(receiveTelemetry(_vehicle, _mockLink, message));
+    QTRY_COMPARE_WITH_TIMEOUT(service.missionExecution().value("state").toString(), QStringLiteral("started"), 1000);
+    QCOMPARE(service.sessions()->currentSession().value("startupState").toString(), QStringLiteral("started"));
+    QVERIFY(!startupStates.contains("unverified"));
+    service.confirmMissionExecution(id);
+    QCOMPARE(_mockLink->receivedMavCommandCount(MAV_CMD_COMPONENT_ARM_DISARM), 1);
+}
+
 void FlightTaskServiceTest::_enforcedQGCChecklist()
 {
     _connectMockLink();
