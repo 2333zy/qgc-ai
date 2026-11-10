@@ -228,17 +228,17 @@ def build_analysis(ulog, session=None, decoded_events=(), event_decode_error="")
                           "vehicleUuid": str(ulog.msg_info_dict.get("sys_uuid", "")),
                           "hardware": str(ulog.msg_info_dict.get("ver_hw", "")),
                           "firmwareGit": str(ulog.msg_info_dict.get("ver_sw", "")),
-                          "takeoffTimeS": None, "landingTimeS": None, "airborneDurationS": None},
+                          "firstAirborneObservedTimeS": None, "landingObservedTimeS": None, "airborneDurationS": None},
               "metrics": {}, "events": events}
     land = dataset(ulog, "vehicle_land_detected")
     if "landed" in land:
         lt = _time(land, start_us)
         airborne = np.asarray(land["landed"]) == 0
         if airborne.any():
-            result["summary"]["takeoffTimeS"] = float(lt[np.flatnonzero(airborne)[0]])
+            result["summary"]["firstAirborneObservedTimeS"] = float(lt[np.flatnonzero(airborne)[0]])
             after = np.flatnonzero(~airborne & (lt > lt[np.flatnonzero(airborne)[-1]]))
             if len(after):
-                result["summary"]["landingTimeS"] = float(lt[after[0]])
+                result["summary"]["landingObservedTimeS"] = float(lt[after[0]])
             intervals = np.diff(lt)
             valid = (intervals > 0) & (intervals <= RULES["maxSampleGapS"])
             result["summary"]["airborneDurationS"] = float(intervals[valid & airborne[:-1]].sum())
@@ -266,6 +266,8 @@ def build_analysis(ulog, session=None, decoded_events=(), event_decode_error="")
         if "warning" in data:
             entry["warning"] = stats(t[mask], np.asarray(data["warning"])[mask], "enum", f"battery_status[{topic.multi_id}].warning")
         batteries.append(entry)
+        if not entry.get("voltage_v", {}).get("available", False):
+            missing.append(f"battery_status[{topic.multi_id}].valid_airborne_voltage")
     if not batteries:
         missing.append("battery_status")
     result["metrics"]["batteries"] = batteries
@@ -300,6 +302,9 @@ def build_analysis(ulog, session=None, decoded_events=(), event_decode_error="")
     for metric in ("attitudeTracking", "routeComparison"):
         if not result["metrics"][metric]["available"]:
             missing.append(metric)
+    if result["metrics"]["attitudeTracking"].get("available"):
+        if not any(result["metrics"]["attitudeTracking"].get(axis, {}).get("available") for axis in ("roll", "pitch", "yaw")):
+            missing.append("attitudeTracking.valid_aligned_samples")
 
     messages = [(m.timestamp, m.log_level_str(), m.message) for m in ulog.logged_messages
                 if not m.message.endswith("\t")]

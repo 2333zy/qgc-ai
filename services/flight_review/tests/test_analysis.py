@@ -80,6 +80,40 @@ class AnalysisTest(unittest.TestCase):
         self.assertAlmostEqual(yaw["maxAbs"], 2)
         self.assertEqual(yaw["sampleCount"], 2)
 
+    def test_route_parallel_offset_and_missing_plan(self):
+        times = np.array([1e6, 1.5e6, 2e6])
+        topics = [SimpleNamespace(name="vehicle_global_position", multi_id=0,
+                                  data={"timestamp": times, "lat": np.full(3, 0.0001),
+                                        "lon": np.array([120.0002, 120.0005, 120.0008])}),
+                  SimpleNamespace(name="vehicle_land_detected", multi_id=0,
+                                  data={"timestamp": times, "landed": np.zeros(3)})]
+        class FakeLog:
+            start_timestamp, last_timestamp = 1_000_000, 2_000_000
+            msg_info_dict, initial_parameters = {}, {}
+            changed_parameters, logged_messages, dropouts = [], [], []
+            data_list = topics
+            def get_dataset(self, name, instance=0):
+                for topic in topics:
+                    if topic.name == name:
+                        return topic
+                raise KeyError(name)
+        session = {"routeReferenceValid": True, "mission": {"items": [
+            {"command": 16, "frame": 3, "coordinate": {"latitude": 0, "longitude": 120}},
+            {"command": 16, "frame": 3, "coordinate": {"latitude": 0, "longitude": 120.001}}]}}
+        report, plots = build_analysis(FakeLog(), session)
+        route = report["metrics"]["routeComparison"]
+        distance = route["nearestPlannedSegmentDistance"]
+        self.assertTrue(route["available"])
+        self.assertEqual(distance["sampleCount"], 3)
+        # 0.0001 latitude degrees at the equator is approximately 11.12 metres.
+        self.assertAlmostEqual(distance["min"], 11.12, delta=0.03)
+        self.assertAlmostEqual(distance["max"], 11.12, delta=0.03)
+        self.assertIn("route", plots)
+        self.assertFalse(route["courseDeviation"]["available"])
+        report, plots = build_analysis(FakeLog())
+        self.assertFalse(report["metrics"]["routeComparison"]["available"])
+        self.assertNotIn("route", plots)
+
 
 if __name__ == "__main__":
     unittest.main()
