@@ -21,6 +21,8 @@
 
 #include <QtCore/qapplicationstatic.h>
 #include <QtCore/QTimer>
+#include <QtCore/QFileInfo>
+#include <QtCore/QPointer>
 
 QGC_LOGGING_CATEGORY(LogDownloadControllerLog, "qgc.analyzeview.logdownloadcontroller")
 
@@ -55,6 +57,44 @@ void LogDownloadController::download(const QString &path)
 {
     const QString dir = path.isEmpty() ? SettingsManager::instance()->appSettings()->logSavePath() : path;
     _downloadToDirectory(dir);
+}
+
+QVariantList LogDownloadController::entries() const
+{
+    QVariantList result;
+    for (int i = 0; i < _logEntriesModel->count(); ++i) {
+        const auto *entry = _logEntriesModel->value<const QGCLogEntry*>(i);
+        if (entry && entry->received()) {
+            result.append(QVariantMap{{"id", entry->id()}, {"size", entry->size()},
+                {"timeUtc", entry->time().toUTC().toString(Qt::ISODateWithMs)}});
+        }
+    }
+    return result;
+}
+
+bool LogDownloadController::refreshForVehicle(Vehicle *expectedVehicle)
+{
+    if (!expectedVehicle || expectedVehicle != _vehicle || busy() || _vehicle->armed()
+        || _vehicle->vehicleLinkManager()->communicationLost()) return false;
+    refresh();
+    return _requestingLogEntries;
+}
+
+bool LogDownloadController::downloadLog(Vehicle *expectedVehicle, uint logId, const QString &directory)
+{
+    if (!expectedVehicle || expectedVehicle != _vehicle || busy() || _vehicle->armed()
+        || _vehicle->vehicleLinkManager()->communicationLost() || directory.isEmpty()
+        || !QDir().mkpath(directory)) return false;
+    QGCLogEntry *selected = nullptr;
+    for (int i = 0; i < _logEntriesModel->count(); ++i) {
+        auto *entry = _logEntriesModel->value<QGCLogEntry*>(i);
+        if (entry && entry->id() == logId && entry->received() && entry->size() > 0) selected = entry;
+    }
+    if (!selected) return false;
+    _resetSelection();
+    selected->setSelected(true);
+    download(directory);
+    return _downloadingLogs;
 }
 
 void LogDownloadController::_downloadToDirectory(const QString &dir)
@@ -147,6 +187,8 @@ void LogDownloadController::_setActiveVehicle(Vehicle *vehicle)
     }
 
     if (_vehicle) {
+        if (busy()) cancel();
+        _downloadData.reset();
         _logEntriesModel->clearAndDeleteContents();
         (void) disconnect(_vehicle, &Vehicle::logEntry, this, &LogDownloadController::_logEntry);
         (void) disconnect(_vehicle, &Vehicle::logData,  this, &LogDownloadController::_logData);
@@ -167,6 +209,8 @@ void LogDownloadController::_logEntry(uint32_t time_utc, uint32_t size, uint16_t
     if (!_requestingLogEntries) {
         return;
     }
+
+    _receivedLogListResponse = true;
 
     if ((_logEntriesModel->count() == 0) && (num_logs > 0)) {
         if (_vehicle->firmwareType() == MAV_AUTOPILOT_ARDUPILOTMEGA) {
@@ -208,8 +252,11 @@ void LogDownloadController::_logEntry(uint32_t time_utc, uint32_t size, uint16_t
 
 void LogDownloadController::_receivedAllEntries()
 {
+    const bool wasListing = _requestingLogEntries;
+    const bool complete = _receivedLogListResponse && _entriesComplete();
     _timer->stop();
     _setListing(false);
+    if (wasListing) emit logListCompleted(_vehicle, complete);
 }
 
 bool LogDownloadController::_entriesComplete() const
@@ -247,7 +294,9 @@ void LogDownloadController::_logData(uint32_t ofs, uint16_t id, uint8_t count, c
     }
 
     bool result = false;
-    if (ofs <= _downloadData->entry->size()) {
+    if (ofs < _downloadData->entry->size()) {
+        const uint expectedCount = qMin<uint>(MAVLINK_MSG_LOG_DATA_FIELD_DATA_LEN, _downloadData->entry->size() - ofs);
+        if (count != expectedCount) return;
         const uint32_t chunk = ofs / LogDownloadData::kChunkSize;
         // qCDebug(LogDownloadControllerLog) << "Received data - Offset:" << ofs << "Chunk:" << chunk;
         if (chunk != _downloadData->current_chunk) {
@@ -258,8 +307,7 @@ void LogDownloadController::_logData(uint32_t ofs, uint16_t id, uint8_t count, c
         const uint16_t bin = (ofs - (chunk * LogDownloadData::kChunkSize)) / MAVLINK_MSG_LOG_DATA_FIELD_DATA_LEN;
         if (bin >= _downloadData->chunk_table.size()) {
             qCWarning(LogDownloadControllerLog) << "Out of range bin received";
-        } else {
-            _downloadData->chunk_table.setBit(bin);
+            return;
         }
 
         if (_downloadData->file.pos() != ofs) {
@@ -269,8 +317,9 @@ void LogDownloadController::_logData(uint32_t ofs, uint16_t id, uint8_t count, c
             }
         }
 
-        if (_downloadData->file.write(reinterpret_cast<const char*>(data), count)) {
-            _downloadData->written += count;
+        if (_downloadData->file.write(reinterpret_cast<const char*>(data), count) == count) {
+            if (!_downloadData->chunk_table.testBit(bin)) _downloadData->written += count;
+            _downloadData->chunk_table.setBit(bin);
             _downloadData->rate_bytes += count;
             _updateDataRate();
 
@@ -298,7 +347,7 @@ void LogDownloadController::_logData(uint32_t ofs, uint16_t id, uint8_t count, c
     }
 
     if (!result) {
-        _downloadData->entry->setStatus(tr("Error"));
+        cancel();
     }
 }
 
@@ -314,6 +363,10 @@ void LogDownloadController::_findMissingData()
     }
 
     _retries++;
+    if (_retries > 20) {
+        cancel();
+        return;
+    }
 
     _updateDataRate();
 
@@ -366,6 +419,23 @@ bool LogDownloadController::_logComplete() const
 void LogDownloadController::_receivedAllData()
 {
     _timer->stop();
+    if (_downloadData && _logComplete()) {
+        const uint id = _downloadData->ID;
+        const QString path = QFileInfo(_downloadData->file).absoluteFilePath();
+        const bool saved = _downloadData->file.flush()
+            && _downloadData->file.size() == _downloadData->entry->size();
+        _downloadData->file.close();
+        const QPointer<Vehicle> source = _vehicle;
+        if (!saved) {
+            _downloadData->file.remove();
+            _downloadData->entry->setStatus(tr("Error"));
+        }
+        _downloadData.reset();
+        QTimer::singleShot(0, this, [this, source, id, path, saved] {
+            if (saved) emit logDownloadCompleted(source, id, path);
+            else emit logDownloadFailed(source, id, tr("The log could not be saved completely."));
+        });
+    }
     if (_prepareLogDownload()) {
         _requestLogData(_downloadData->ID, 0, _downloadData->chunk_table.size() * MAVLINK_MSG_LOG_DATA_FIELD_DATA_LEN);
         _timer->start(kTimeOutMs);
@@ -412,7 +482,7 @@ bool LogDownloadController::_prepareLogDownload()
         do {
             numDups += 1;
             const QString filename = filename_spl[0] + '_' + QString::number(numDups) + '.' + filename_spl[1];
-            _downloadData->file.setFileName(filename);
+            _downloadData->file.setFileName(QDir(_downloadPath).filePath(filename));
         } while ( _downloadData->file.exists());
     }
 
@@ -429,12 +499,17 @@ bool LogDownloadController::_prepareLogDownload()
     }
 
     if (!result) {
+        const uint id = _downloadData->ID;
+        const QPointer<Vehicle> source = _vehicle;
         if (_downloadData->file.exists()) {
             (void) _downloadData->file.remove();
         }
 
         _downloadData->entry->setStatus(QStringLiteral("Error"));
         _downloadData.reset();
+        QTimer::singleShot(0, this, [this, source, id] {
+            emit logDownloadFailed(source, id, tr("The log file could not be created."));
+        });
     }
 
     return result;
@@ -442,6 +517,8 @@ bool LogDownloadController::_prepareLogDownload()
 
 void LogDownloadController::refresh()
 {
+    if (!_vehicle || busy()) return;
+    _receivedLogListResponse = false;
     _logEntriesModel->clearAndDeleteContents();
     _requestLogList(0, 0xffff);
 }
@@ -469,12 +546,17 @@ void LogDownloadController::cancel()
     _receivedAllEntries();
 
     if (_downloadData) {
+        const uint id = _downloadData->ID;
+        const QPointer<Vehicle> source = _vehicle;
         _downloadData->entry->setStatus(QStringLiteral("Canceled"));
         if (_downloadData->file.exists()) {
             (void) _downloadData->file.remove();
         }
 
         _downloadData.reset();
+        QTimer::singleShot(0, this, [this, source, id] {
+            emit logDownloadFailed(source, id, tr("The download was canceled or timed out."));
+        });
     }
 
     _resetSelection(true);
@@ -633,7 +715,7 @@ void LogDownloadController::_setDownloading(bool active)
 {
     if (_downloadingLogs != active) {
         _downloadingLogs = active;
-        _vehicle->vehicleLinkManager()->setCommunicationLostEnabled(!active);
+        if (_vehicle) _vehicle->vehicleLinkManager()->setCommunicationLostEnabled(!active);
         emit downloadingLogsChanged();
     }
 }
@@ -642,7 +724,7 @@ void LogDownloadController::_setListing(bool active)
 {
     if (_requestingLogEntries != active) {
         _requestingLogEntries = active;
-        _vehicle->vehicleLinkManager()->setCommunicationLostEnabled(!active);
+        if (_vehicle) _vehicle->vehicleLinkManager()->setCommunicationLostEnabled(!active);
         emit requestingListChanged();
     }
 }

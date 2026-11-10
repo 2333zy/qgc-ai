@@ -11,6 +11,7 @@
 
 #include <QtCore/QLoggingCategory>
 #include <QtCore/QObject>
+#include <QtCore/QVariantList>
 #include <QtQmlIntegration/QtQmlIntegration>
 
 Q_DECLARE_LOGGING_CATEGORY(LogDownloadControllerLog)
@@ -47,10 +48,19 @@ public:
     Q_INVOKABLE void eraseAll();
     Q_INVOKABLE void cancel();
 
+    Vehicle *vehicle() const { return _vehicle; }
+    bool busy() const { return _downloadingLogs || _requestingLogEntries; }
+    QVariantList entries() const;
+    bool refreshForVehicle(Vehicle *expectedVehicle);
+    bool downloadLog(Vehicle *expectedVehicle, uint logId, const QString &directory);
+
 signals:
     void requestingListChanged();
     void downloadingLogsChanged();
     void selectionChanged();
+    void logListCompleted(Vehicle *vehicle, bool complete);
+    void logDownloadCompleted(Vehicle *vehicle, uint logId, const QString &absolutePath);
+    void logDownloadFailed(Vehicle *vehicle, uint logId, const QString &reason);
 
 private slots:
     void _setActiveVehicle(Vehicle *vehicle);
@@ -87,6 +97,7 @@ private:
 
     bool _downloadingLogs = false;
     bool _requestingLogEntries = false;
+    bool _receivedLogListResponse = false;
     int _apmOffset = 0;
     int _retries = 0;
     std::unique_ptr<LogDownloadData> _downloadData;

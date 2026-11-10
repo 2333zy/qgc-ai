@@ -16,9 +16,13 @@
 
 #include "MultiVehicleManager.h"
 #include "MAVLinkProtocol.h"
+#include "Vehicle.h"
 
 #include <QtCore/QDir>
+#include <QtCore/QFileInfo>
+#include <QtCore/QTemporaryDir>
 #include <QtTest/QTest>
+#include <QtTest/QSignalSpy>
 
 void LogDownloadTest::_downloadTest()
 {
@@ -44,7 +48,12 @@ void LogDownloadTest::_downloadTest()
     QVERIFY(model);
     model->value<QGCLogEntry*>(0)->setSelected(true);
 
-    const QString downloadTo = QDir::currentPath();
+    QTemporaryDir temporary;
+    QVERIFY(temporary.isValid());
+    const QString downloadTo = temporary.path();
+    QSignalSpy completions(controller, &LogDownloadController::logDownloadCompleted);
+    QSignalSpy failures(controller, &LogDownloadController::logDownloadFailed);
+    QVERIFY(!controller->downloadLog(nullptr, 0, downloadTo));
     controller->download(downloadTo);
     QVERIFY(multiSpyLogDownloadController->waitForSignal("downloadingLogsChanged", 10000));
     multiSpyLogDownloadController->clearAllSignals();
@@ -56,6 +65,26 @@ void LogDownloadTest::_downloadTest()
 
     const QString downloadFile = QDir(downloadTo).filePath("log_0_UnknownDate.ulg");
     QVERIFY(UnitTest::fileCompare(downloadFile, _mockLink->logDownloadFile()));
+    QTRY_COMPARE(completions.count(), 1);
+    QCOMPARE(completions.first().at(0).value<Vehicle*>(), controller->vehicle());
+    QCOMPARE(completions.first().at(1).toUInt(), 0u);
+    QCOMPARE(completions.first().at(2).toString(), QFileInfo(downloadFile).absoluteFilePath());
+    QVERIFY(!controller->busy());
+    QVERIFY(failures.isEmpty());
 
-    (void) QFile::remove(downloadFile);
+    // Downloading the same ID must keep the duplicate inside the requested folder.
+    QVERIFY(controller->downloadLog(controller->vehicle(), 0, downloadTo));
+    QTRY_COMPARE_WITH_TIMEOUT(completions.count(), 2, 10000);
+    const QString duplicate = completions.last().at(2).toString();
+    QCOMPARE(QFileInfo(duplicate).absolutePath(), temporary.path());
+    QVERIFY(duplicate != downloadFile);
+    QVERIFY(UnitTest::fileCompare(duplicate, _mockLink->logDownloadFile()));
+
+    QVERIFY(controller->downloadLog(controller->vehicle(), 0, downloadTo));
+    controller->cancel();
+    QTRY_COMPARE(failures.count(), 1);
+    QCOMPARE(completions.count(), 2);
+    QVERIFY(!controller->busy());
+
+    delete controller;
 }
