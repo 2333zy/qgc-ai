@@ -190,6 +190,7 @@ AnalyzePage {
 
                     AIMissionPanel { Layout.fillWidth: true }
                     AIFlightSessionPanel { Layout.fillWidth: true }
+                    AIFlightReportPanel { Layout.fillWidth: true }
                     AIPreflightPanel { Layout.fillWidth: true }
                 }
             }

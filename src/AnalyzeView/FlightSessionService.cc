@@ -3,6 +3,7 @@
 #include "AIDiagnosticContextBuilder.h"
 #include "AppSettings.h"
 #include "FirmwarePlugin.h"
+#include "FlightReportBuilder.h"
 #include "MissionManager.h"
 #include "SettingsManager.h"
 #include "Vehicle.h"
@@ -32,6 +33,16 @@ bool starting(const QString &state)
 QVariantMap writeRecording(const QString &path, QJsonObject record)
 {
     QVariantMap result{{QStringLiteral("storage"), QStringLiteral("error")}, {QStringLiteral("recordPath"), path}};
+    // Calculate from the same frozen object that is committed below. A disk error
+    // still leaves a visible, explicitly unsaved report for the current attempt.
+    const QJsonObject report = FlightReportBuilder::build(record);
+    if (report.isEmpty()) {
+        result.insert(QStringLiteral("reportError"), FlightSessionService::tr("A basic report could not be generated from this recording."));
+    } else {
+        record.insert(QStringLiteral("report"), report);
+        result.insert(QStringLiteral("report"), report.toVariantMap());
+        result.insert(QStringLiteral("reportError"), QString());
+    }
     const auto fail = [&result](const QString &text) {
         result.remove(QStringLiteral("savedAtUtc"));
         result.insert(QStringLiteral("saveError"), text);
@@ -64,6 +75,7 @@ QVariantMap writeRecording(const QString &path, QJsonObject record)
     if (!file.commit()) return fail(file.errorString());
     result.insert(QStringLiteral("storage"), QStringLiteral("saved"));
     result.insert(QStringLiteral("recordDirectoryUrl"), QUrl::fromLocalFile(QFileInfo(path).absolutePath()).toString());
+    result.insert(QStringLiteral("recordFileUrl"), QUrl::fromLocalFile(path).toString());
     result.insert(QStringLiteral("saveError"), QString());
     return result;
 }
@@ -78,6 +90,17 @@ FlightSessionService::FlightSessionService(QObject *parent)
 }
 
 FlightSessionService::~FlightSessionService() { _detachVehicle(); }
+
+QVariantMap FlightSessionService::latestReportSession() const
+{
+    // Keep the previous ended report accessible while a new flight is recording.
+    // Save completions are matched by flightId, rather than whichever aircraft is active.
+    for (auto it = _history.crbegin(); it != _history.crend(); ++it) {
+        const QVariantMap entry = it->toMap();
+        if (!entry.value(QStringLiteral("report")).toMap().isEmpty()) return entry;
+    }
+    return {};
+}
 
 QString FlightSessionService::routeContentHash(const QJsonObject &mission)
 {
@@ -362,6 +385,7 @@ void FlightSessionService::_evaluate()
                 _timer.stop();
                 _session.insert(QStringLiteral("observing"), false);
                 _session.insert(QStringLiteral("observationEndedAtUtc"), utcNow());
+                _session.insert(QStringLiteral("observationDurationMs"), now);
                 if (_takeoffMs >= 0) {
                     _session.insert(QStringLiteral("endedAtUtc"), utcNow());
                     _session.insert(QStringLiteral("observedFlightSpanMs"), _onGroundMs - _takeoffMs);
@@ -417,6 +441,7 @@ void FlightSessionService::_finishUnknown(const QString &reason)
     _session.insert(QStringLiteral("observing"), false);
     _session.insert(QStringLiteral("outcome"), QStringLiteral("unknown"));
     _session.insert(QStringLiteral("observationEndedAtUtc"), utcNow());
+    _session.insert(QStringLiteral("observationDurationMs"), _clock.elapsed());
     _event(QStringLiteral("observation_ended"), reason);
     _detachVehicle();
     _saveRecording();
@@ -486,6 +511,7 @@ void FlightSessionService::_updateStorage(const QString &flightId, const QVarian
         merge(_session);
         _publish();
     } else emit sessionChanged(); // Completion of an older save must not alter the active flight.
+    emit reportChanged();
 }
 
 void FlightSessionService::_setState(const QString &state, const QString &text)

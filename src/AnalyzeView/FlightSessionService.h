@@ -21,6 +21,7 @@ class FlightSessionService : public QObject
     Q_PROPERTY(QVariantMap currentSession READ currentSession NOTIFY sessionChanged)
     Q_PROPERTY(QVariantList history READ history NOTIFY sessionChanged)
     Q_PROPERTY(bool observing READ observing NOTIFY sessionChanged)
+    Q_PROPERTY(QVariantMap latestReportSession READ latestReportSession NOTIFY reportChanged)
 
 public:
     explicit FlightSessionService(QObject *parent = nullptr);
@@ -29,6 +30,7 @@ public:
     QVariantMap currentSession() const { return _session; }
     QVariantList history() const { return _history; }
     bool observing() const { return _observing; }
+    QVariantMap latestReportSession() const;
 
     QString beginSession(Vehicle *vehicle, const QVariantMap &request, const QVariantMap &readiness,
                          const QVariantMap &preflightReport, const QJsonObject &snapshot);
@@ -40,6 +42,7 @@ public:
 signals:
     void sessionChanged();
     void recordingSaved(const QString &flightId, const QString &path);
+    void reportChanged();
 
 private:
     friend class FlightTaskServiceTest;

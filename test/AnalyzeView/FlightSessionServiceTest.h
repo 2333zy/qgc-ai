@@ -28,6 +28,7 @@ private slots:
     void _flightRecordSaveFailureAndRetry();
     void _flightRecordConsecutiveSaves();
     void _flightRecordInterruptedSave();
+    void _flightReportPanelPersistenceAndLayout();
 private:
     bool _prepareReady(FlightTaskService &service, bool withSpeedSetting = false);
     QTemporaryDir _recordsDirectory;

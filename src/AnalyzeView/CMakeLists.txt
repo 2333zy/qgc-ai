@@ -64,6 +64,7 @@ qt_add_qml_module(AnalyzeViewModule
         AIPreflightPanel.qml
         AIMissionPanel.qml
         AIFlightSessionPanel.qml
+        AIFlightReportPanel.qml
         AnalyzeView.qml
         GeoTagPage.qml
         LogDownloadPage.qml

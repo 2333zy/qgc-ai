@@ -19970,5 +19970,229 @@ Observation ended: %3</source>
       <source>Observation was ended by the user. This does not stop or control the aircraft; the flight outcome remains unknown.</source>
       <translation>用户已结束本次观测。该操作不会停止或控制飞机，飞行结局仍未知。</translation>
     </message>
+    <message>
+      <source>A basic report could not be generated from this recording.</source>
+      <translation>无法根据本次记录生成基础报告。</translation>
+    </message>
+  </context>
+  <context>
+    <name>FlightReportBuilder</name>
+    <message>
+      <source>Flight-controller heartbeat</source>
+      <translation>飞控心跳</translation>
+    </message>
+    <message>
+      <source>Air/ground state</source>
+      <translation>空地状态</translation>
+    </message>
+    <message>
+      <source>Position and velocity</source>
+      <translation>位置与速度</translation>
+    </message>
+    <message>
+      <source>Attitude</source>
+      <translation>姿态</translation>
+    </message>
+    <message>
+      <source>GPS</source>
+      <translation>GPS</translation>
+    </message>
+    <message>
+      <source>Battery %1</source>
+      <translation>电池 %1</translation>
+    </message>
+    <message>
+      <source>Battery</source>
+      <translation>电池</translation>
+    </message>
+    <message>
+      <source>Landed and disarmed; mission completion was confirmed.</source>
+      <translation>已落地并锁定，航线完成已确认。</translation>
+    </message>
+    <message>
+      <source>Landed and disarmed; mission completion remains unconfirmed.</source>
+      <translation>已落地并锁定，航线完成尚未确认。</translation>
+    </message>
+    <message>
+      <source>The start attempt ended on the ground; takeoff was not observed.</source>
+      <translation>本次启动尝试在地面结束，未观测到起飞。</translation>
+    </message>
+    <message>
+      <source>On-ground and disarmed states were observed; whether takeoff occurred remains unconfirmed.</source>
+      <translation>已观测到在地面且已锁定，但是否曾起飞尚未确认。</translation>
+    </message>
+    <message>
+      <source>Observation ended with an unknown flight outcome; landing cannot be inferred.</source>
+      <translation>本次观测已结束，飞行结果未知，无法据此认定已落地。</translation>
+    </message>
+    <message>
+      <source>Coverage is the portion of observation time with numerically valid received fields inside the stated freshness budget. It does not establish GPS quality or aircraft health.</source>
+      <translation>覆盖率指整个观测时段内，收到的字段数值有效且未超过所示时效的时间占比；不代表 GPS 定位质量或飞机健康。</translation>
+    </message>
+    <message>
+      <source>This basic report summarizes received telemetry and flight-controller messages. Route deviation, attitude tracking and anomaly rules have not been evaluated; no messages does not mean no faults.</source>
+      <translation>本报告汇总已收到的遥测和飞控消息，尚未评估航线偏差、姿态跟踪和异常规则；没有消息不代表没有故障。</translation>
+    </message>
+  </context>
+  <context>
+    <name>AIFlightReportPanel</name>
+    <message>
+      <source>Unavailable</source>
+      <translation>未提供</translation>
+    </message>
+    <message>
+      <source>Unconfirmed</source>
+      <translation>未确认</translation>
+    </message>
+    <message>
+      <source>Confirmed</source>
+      <translation>已确认</translation>
+    </message>
+    <message>
+      <source>Flight report · outcome unconfirmed</source>
+      <translation>飞行报告 · 结果未确认</translation>
+    </message>
+    <message>
+      <source>Flight report</source>
+      <translation>飞行报告</translation>
+    </message>
+    <message>
+      <source>Aircraft %1 | flight %2</source>
+      <translation>飞机 %1 | 飞行编号 %2</translation>
+    </message>
+    <message>
+      <source>Takeoff: %1 | landing and disarming: %2
+Mission completion: %3</source>
+      <translation>起飞：%1 | 落地并锁定：%2
+航线完成：%3</translation>
+    </message>
+    <message>
+      <source>Data availability: partial; review gaps and missing sources below.</source>
+      <translation>数据完整度：部分可用，请在详情中查看缺口和缺失来源。</translation>
+    </message>
+    <message>
+      <source>Data availability: the listed fields cover the observation under the stated freshness budgets.</source>
+      <translation>数据完整度：在所示时效内，列出的字段覆盖了本次观测。</translation>
+    </message>
+    <message>
+      <source>Report and telemetry saved together locally.</source>
+      <translation>报告和遥测已一起保存到本地。</translation>
+    </message>
+    <message>
+      <source>Saving report and telemetry…</source>
+      <translation>正在保存报告和遥测…</translation>
+    </message>
+    <message>
+      <source>Report is only in memory: %1</source>
+      <translation>报告尚未保存，仅在内存中：%1</translation>
+    </message>
+    <message>
+      <source>Hide report</source>
+      <translation>收起报告</translation>
+    </message>
+    <message>
+      <source>View report</source>
+      <translation>查看报告</translation>
+    </message>
+    <message>
+      <source>Local time
+Observation started: %1
+Takeoff confirmed: %2
+On-ground observed: %3
+Observation ended: %4
+Observation span: %5 s
+Confirmed flight span: %6 s</source>
+      <translation>本地时间
+开始观测：%1
+确认起飞：%2
+观测到在地面：%3
+结束观测：%4
+观测时长：%5 秒
+已确认飞行时长：%6 秒</translation>
+    </message>
+    <message>
+      <source>Mission start: %1</source>
+      <translation>航线启动：%1</translation>
+    </message>
+    <message>
+      <source>Flight-state observation was interrupted. The complete airborne duration and events inside gaps remain unknown.</source>
+      <translation>飞行状态观测曾中断，完整空中时长及缺口内发生的事件未知。</translation>
+    </message>
+    <message>
+      <source>Battery observations</source>
+      <translation>电池观测</translation>
+    </message>
+    <message>
+      <source>No battery samples were available. Battery values were not inferred from the preflight check.</source>
+      <translation>未收到电池样本，不使用飞前检查数值推断本次飞行电池数据。</translation>
+    </message>
+    <message>
+      <source>Battery %1 · %2 samples
+First / last valid charge: %3% / %4%
+Observed charge drop: %5 percentage points
+Minimum / maximum pack voltage: %6 / %7 V
+Maximum current: %8 A | maximum temperature: %9 °C</source>
+      <translation>电池 %1 · %2 条样本
+首次 / 末次有效电量：%3% / %4%
+观测电量下降：%5 个百分点
+最低 / 最高整包电压：%6 / %7 V
+最大电流：%8 A | 最高温度：%9 °C</translation>
+    </message>
+    <message>
+      <source>Battery statistics use valid received samples over the observation, including ground time. First and last values are not necessarily takeoff and landing values.</source>
+      <translation>电池统计使用整个观测时段内收到的有效样本，包含地面时间；首次和末次有效值不一定对应起飞和落地时刻。</translation>
+    </message>
+    <message>
+      <source>Data availability</source>
+      <translation>数据完整度</translation>
+    </message>
+    <message>
+      <source>Stored samples: %1 | dropped: %2 | rejected: %3</source>
+      <translation>保存样本：%1 | 超限丢弃：%2 | 排除样本：%3</translation>
+    </message>
+    <message>
+      <source>%1: %2 valid / %3 samples · coverage %4% · freshness budget %5 s</source>
+      <translation>%1：%2 条有效 / %3 条样本 · 覆盖率 %4% · 时效 %5 秒</translation>
+    </message>
+    <message>
+      <source>A recording limit was reached. The stored samples or event timeline are incomplete.</source>
+      <translation>已达到记录上限，保存的样本或事件时间线不完整。</translation>
+    </message>
+    <message>
+      <source>Flight timeline · latest %1 of %2 events</source>
+      <translation>飞行时间线 · 显示最近 %1 / %2 条事件</translation>
+    </message>
+    <message>
+      <source>+%1 s: %2</source>
+      <translation>+%1 秒：%2</translation>
+    </message>
+    <message>
+      <source>Flight-controller message chunks: %1; warning or higher: %2</source>
+      <translation>飞控消息片段：%1 条；警告及更高级别：%2 条</translation>
+    </message>
+    <message>
+      <source>+%1 s · severity %2 · sample %3: %4</source>
+      <translation>+%1 秒 · 严重程度 %2 · 样本 %3：%4</translation>
+    </message>
+    <message>
+      <source>Showing the latest 20 message chunks. Long messages are not reassembled; the recording retains the raw samples.</source>
+      <translation>最多显示最近 20 条消息片段，长消息尚未重组；记录文件保留原始样本。</translation>
+    </message>
+    <message>
+      <source>Recording: %1</source>
+      <translation>记录文件：%1</translation>
+    </message>
+    <message>
+      <source>Not saved</source>
+      <translation>尚未保存</translation>
+    </message>
+    <message>
+      <source>Open recording folder</source>
+      <translation>打开记录目录</translation>
+    </message>
+    <message>
+      <source>Open recording file</source>
+      <translation>打开本次记录文件</translation>
+    </message>
   </context>
 </TS>

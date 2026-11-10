@@ -127,6 +127,15 @@ Rectangle {
             font.pointSize: ScreenTools.smallFontPointSize
         }
 
+        QGCLabel {
+            Layout.fillWidth: true
+            visible: !!root.session.reportError
+            text: root.session.reportError || ""
+            textFormat: Text.PlainText
+            wrapMode: Text.WordWrap
+            color: panelPalette.warningText
+        }
+
         QGCButton {
             objectName: "retryFlightRecordSaveButton"
             visible: root.session.storage === "error" && !root.session.observing

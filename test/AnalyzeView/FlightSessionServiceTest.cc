@@ -20,6 +20,7 @@
 #include <QtTest/QTest>
 
 #include <cmath>
+#include <algorithm>
 #include <limits>
 
 using namespace PreflightTestHelpers;
@@ -239,6 +240,12 @@ void FlightSessionServiceTest::_flightSessionTelemetryGap()
     sessions._evaluate();
     QCOMPARE(sessions.currentSession().value("state").toString(), QStringLiteral("ended"));
     QVERIFY(!sessions.currentSession().contains("flightDurationMs"));
+    QTRY_COMPARE_WITH_TIMEOUT(sessions.currentSession().value("storage").toString(), QStringLiteral("saved"), 5000);
+    const QVariantMap report = sessions.latestReportSession().value("report").toMap();
+    QCOMPARE(report.value("flightId"), sessions.currentSession().value("flightId"));
+    QVERIFY(report.value("takeoffConfirmed").toBool());
+    QVERIFY(report.value("landingConfirmed").toBool());
+    QVERIFY(report.value("metrics").toMap().value("flightDuration").toMap().value("value").isNull());
     QVERIFY(sessions.currentSession().contains("observedFlightSpanMs"));
 
     QVERIFY(!sessions.beginSession(&vehicle, observationRequest(), {}, {}, {}).isEmpty());
@@ -280,6 +287,12 @@ void FlightSessionServiceTest::_flightSessionStartOutcome()
     QVERIFY(!sessions.observing());
     QVERIFY(sessions.currentSession().value("takeoffConfirmedAtUtc").toString().isEmpty());
     QVERIFY(!sessions.currentSession().contains("flightDurationMs"));
+    QTRY_COMPARE_WITH_TIMEOUT(sessions.currentSession().value("storage").toString(), QStringLiteral("saved"), 5000);
+    const QVariantMap report = sessions.latestReportSession().value("report").toMap();
+    QCOMPARE(report.value("flightId"), sessions.currentSession().value("flightId"));
+    QCOMPARE(report.value("startupState").toString(), armSent ? QStringLiteral("unverified") : QStringLiteral("failed"));
+    QVERIFY(!report.value("takeoffConfirmed").toBool());
+    QVERIFY(!report.value("landingConfirmed").toBool());
 }
 
 void FlightSessionServiceTest::_flightSessionConnectionIdentity()
@@ -650,6 +663,13 @@ void FlightSessionServiceTest::_flightRecordEndSave()
     QCOMPARE(record.value("format").toString(), QStringLiteral("qgc-flight-record"));
     QCOMPARE(record.value("schemaVersion").toInt(), 1);
     QCOMPARE(record.value("flightId").toString(), id);
+    const QJsonObject report = record.value("report").toObject();
+    QCOMPARE(report.value("format").toString(), QStringLiteral("qgc-flight-report"));
+    QCOMPARE(report.value("flightId").toString(), id);
+    QVERIFY(report.value("landingConfirmed").toBool());
+    QCOMPARE(report.value("missionCompletion").toString(), QStringLiteral("unknown"));
+    QCOMPARE(report.toVariantMap(), sessions.currentSession().value("report").toMap());
+    QCOMPARE(sessions.latestReportSession().value("flightId").toString(), id);
     const QJsonObject session = record.value("session").toObject();
     QCOMPARE(session.value("storage").toString(), QStringLiteral("saved"));
     QCOMPARE(session.value("mission").toObject(), snapshot.value("mission").toObject());
@@ -671,6 +691,7 @@ void FlightSessionServiceTest::_flightRecordEndSave()
     QCOMPARE(saved.size(), 1);
     FlightSessionService reopened;
     QVERIFY(reopened.history().isEmpty()); // No automatic restart recovery in this scope.
+    QVERIFY(reopened.latestReportSession().isEmpty());
     QVERIFY(QFileInfo::exists(path));
 }
 
@@ -695,6 +716,9 @@ void FlightSessionServiceTest::_flightRecordSaveFailureAndRetry()
     QVERIFY(!sessions.currentSession().value("saveError").toString().isEmpty());
     QVERIFY(sessions.currentSession().value("savedAtUtc").toString().isEmpty());
     QVERIFY(!QFileInfo::exists(sessions.currentSession().value("recordPath").toString()));
+    QCOMPARE(sessions.latestReportSession().value("report").toMap().value("flightId").toString(), id);
+    QCOMPARE(sessions.latestReportSession().value("storage").toString(), QStringLiteral("error"));
+    const QVariantMap unsavedReport = sessions.latestReportSession().value("report").toMap();
     sessions.retrySave("another-flight");
     QCOMPARE(sessions.currentSession().value("storage").toString(), QStringLiteral("error"));
     QQmlEngine engine;
@@ -711,6 +735,7 @@ void FlightSessionServiceTest::_flightRecordSaveFailureAndRetry()
     QTRY_COMPARE_WITH_TIMEOUT(sessions.currentSession().value("storage").toString(), QStringLiteral("saved"), 5000);
     const QString path = sessions.currentSession().value("recordPath").toString();
     QCOMPARE(readRecording(path).value("flightId").toString(), id);
+    QCOMPARE(readRecording(path).value("report").toObject().toVariantMap(), unsavedReport);
     QVERIFY(blocker.open(QIODevice::ReadOnly));
     QCOMPARE(blocker.readAll(), QByteArray("keep-existing-file"));
     QVERIFY(sessions.currentSession().value("saveError").toString().isEmpty());
@@ -734,6 +759,7 @@ void FlightSessionServiceTest::_flightRecordConsecutiveSaves()
     QCOMPARE(sessions.currentSession().value("storage").toString(), QStringLiteral("memory_only"));
     QVERIFY(sessions.observing());
     QVERIFY(sessions._telemetry.samples().isEmpty());
+    QCOMPARE(sessions.latestReportSession().value("report").toMap().value("flightId").toString(), first);
     observedHeartbeat(vehicle, true);
     observedLandedState(vehicle, MAV_LANDED_STATE_IN_AIR);
     observedLandedState(vehicle, MAV_LANDED_STATE_ON_GROUND);
@@ -741,6 +767,7 @@ void FlightSessionServiceTest::_flightRecordConsecutiveSaves()
     QTRY_COMPARE_WITH_TIMEOUT(sessions.currentSession().value("storage").toString(), QStringLiteral("saved"), 5000);
     const QString secondPath = sessions.currentSession().value("recordPath").toString();
     QVERIFY(firstPath != secondPath);
+    QCOMPARE(sessions.latestReportSession().value("report").toMap().value("flightId").toString(), second);
     for (const QString &path : {firstPath, secondPath}) {
         const QJsonObject record = readRecording(path);
         const QString id = record.value("flightId").toString();
@@ -769,4 +796,117 @@ void FlightSessionServiceTest::_flightRecordInterruptedSave()
     QCOMPARE(session.value("state").toString(), QStringLiteral("observation_interrupted"));
     QVERIFY(!session.contains("endedAtUtc"));
     QVERIFY(session.value("hadObservationGap").toBool());
+    const QJsonObject report = readRecording(sessions.currentSession().value("recordPath").toString()).value("report").toObject();
+    QCOMPARE(report.value("status").toString(), QStringLiteral("partial"));
+    QVERIFY(!report.value("landingConfirmed").toBool());
+    QVERIFY(report.value("metrics").toObject().value("flightDuration").toObject().value("value").isNull());
+}
+
+void FlightSessionServiceTest::_flightReportPanelPersistenceAndLayout()
+{
+    Vehicle vehicle(MAV_AUTOPILOT_PX4, MAV_TYPE_QUADROTOR);
+    FlightSessionService sessions;
+    sessions._landedStableMs = 0;
+    QQmlEngine engine;
+    engine.addImportPath(QStringLiteral("qrc:/qml"));
+    QSignalSpy warnings(&engine, &QQmlEngine::warnings);
+    QQmlComponent component(&engine, QUrl(QStringLiteral("qrc:/qml/QGroundControl/AnalyzeView/AIFlightReportPanel.qml")));
+    QVERIFY2(component.isReady(), qPrintable(component.errorString()));
+    const QVariantMap properties{{QStringLiteral("sessionService"), QVariant::fromValue<QObject*>(&sessions)}};
+    QScopedPointer<QObject> initial(component.createWithInitialProperties(properties));
+    QVERIFY2(initial, qPrintable(component.errorString()));
+    QVERIFY(!initial->property("visible").toBool());
+    for (const QString &scenario : {QStringLiteral("landed"), QStringLiteral("interrupted"), QStringLiteral("unsaved")}) {
+        const QVariantMap request = observationRequest();
+        const QString id = sessions.beginSession(&vehicle, request, {}, {}, {});
+        QVERIFY(!id.isEmpty());
+        sessions.updateStartup(request.value("requestId").toString(), "started", QStringLiteral("启动已确认；关闭页面不影响记录。"), true);
+        mavlink_message_t message{};
+        mavlink_battery_status_t battery{};
+        battery.id = 3;
+        battery.battery_remaining = 80;
+        battery.current_battery = 100;
+        battery.temperature = INT16_MAX;
+        std::fill(std::begin(battery.voltages), std::end(battery.voltages), UINT16_MAX);
+        battery.voltages[0] = 16000;
+        mavlink_msg_battery_status_encode(vehicle.id(), vehicle.defaultComponentId(), &message, &battery);
+        emit vehicle.mavlinkMessageReceived(message);
+        observedHeartbeat(vehicle, true);
+        observedLandedState(vehicle, MAV_LANDED_STATE_IN_AIR);
+        QTest::qWait(10);
+        battery.battery_remaining = 75;
+        battery.voltages[0] = 15000;
+        mavlink_msg_battery_status_encode(vehicle.id(), vehicle.defaultComponentId(), &message, &battery);
+        emit vehicle.mavlinkMessageReceived(message);
+        mavlink_statustext_t text{};
+        text.severity = MAV_SEVERITY_WARNING;
+        const QByteArray raw = QStringLiteral("模拟告警 <b>原文</b>").toUtf8();
+        std::copy(raw.cbegin(), raw.cend(), text.text);
+        mavlink_msg_statustext_encode(vehicle.id(), vehicle.defaultComponentId(), &message, &text);
+        emit vehicle.mavlinkMessageReceived(message);
+        if (scenario == "unsaved") {
+            QFile blocker(QDir(_recordsDirectory.path()).filePath(QStringLiteral("report-blocker")));
+            QVERIFY(blocker.open(QIODevice::WriteOnly));
+            blocker.close();
+            sessions._storageDirectory = blocker.fileName() + QStringLiteral("/records");
+        }
+        if (scenario == "interrupted") {
+            sessions._interrupt(QStringLiteral("测试：状态观测中断"), true);
+            sessions.endObservation(id);
+        } else {
+            observedLandedState(vehicle, MAV_LANDED_STATE_ON_GROUND);
+            observedHeartbeat(vehicle, false);
+        }
+        QTRY_COMPARE_WITH_TIMEOUT(sessions.currentSession().value("storage").toString(),
+            scenario == "unsaved" ? QStringLiteral("error") : QStringLiteral("saved"), 5000);
+        QScopedPointer<QObject> panel(component.createWithInitialProperties(properties));
+        QVERIFY2(panel, qPrintable(component.errorString()));
+        QCOMPARE(panel->property("report").toMap().value("flightId").toString(), id);
+        QObject *button = panel->findChild<QObject*>(QStringLiteral("viewFlightReportButton"));
+        QVERIFY(button);
+        QVERIFY(QMetaObject::invokeMethod(button, "clicked"));
+        QVERIFY(panel->property("detailsExpanded").toBool());
+        QQuickItem *visual = qobject_cast<QQuickItem*>(panel.data());
+        QVERIFY(visual);
+        QQuickWindow window;
+        QGCPalette palette;
+        window.setColor(palette.window());
+        visual->setParentItem(window.contentItem());
+        window.show();
+        for (int width : {720, 420}) {
+            visual->setWidth(width);
+            QTest::qWait(80);
+            visual->setHeight(visual->implicitHeight());
+            window.resize(width, qCeil(visual->implicitHeight()));
+            QTest::qWait(80);
+            const auto fits = [width](QQuickItem *item, const auto &self) -> bool {
+                for (QQuickItem *child : item->childItems()) {
+                    if (child->isVisible() && child->width() > width + 1) return false;
+                    if (!self(child, self)) return false;
+                }
+                return true;
+            };
+            QVERIFY(fits(visual, fits));
+            const QImage screenshot = window.grabWindow();
+            const QString output = qEnvironmentVariable("QGC_UNITTEST_OUTPUT");
+            if (!screenshot.isNull() && !output.isEmpty()) {
+                QVERIFY(screenshot.save(QDir(output).filePath(QStringLiteral("flight-report-%1-%2.png").arg(scenario).arg(width))));
+            }
+        }
+        QScopedPointer<QObject> reopened(component.createWithInitialProperties(properties));
+        QVERIFY(reopened);
+        QCOMPARE(reopened->property("report").toMap().value("flightId").toString(), id);
+        // Changing the active flight must not relabel the latest ended report.
+        const QString next = sessions.beginSession(&vehicle, observationRequest(), {}, {}, {});
+        QVERIFY(next != id && !next.isEmpty());
+        QCOMPARE(reopened->property("report").toMap().value("flightId").toString(), id);
+        sessions._finishUnknown(QStringLiteral("End test observation"));
+        QTRY_VERIFY_WITH_TIMEOUT(sessions.currentSession().value("storage").toString() != "saving", 5000);
+        sessions._storageDirectory.clear();
+    }
+    for (const QList<QVariant> &notification : warnings) {
+        for (const QQmlError &error : notification.first().value<QList<QQmlError>>()) {
+            QVERIFY2(!error.url().fileName().startsWith(QStringLiteral("AIFlightReportPanel")), qPrintable(error.toString()));
+        }
+    }
 }
