@@ -83,7 +83,7 @@ Rectangle {
             Layout.fillWidth: true
             text: root.quality.state === "partial"
                 ? qsTr("Data availability: partial; review gaps and missing sources below.")
-                : qsTr("Data availability: the listed fields cover the observation under the stated freshness budgets.")
+                : qsTr("Data availability: usable; initial receipt waits are listed below.")
             textFormat: Text.PlainText
             wrapMode: Text.WordWrap
             color: root.quality.state === "partial" ? panelPalette.warningText : panelPalette.text
@@ -198,10 +198,13 @@ Rectangle {
                 delegate: QGCLabel {
                     required property var modelData
                     Layout.fillWidth: true
-                    text: qsTr("%1: %2 valid / %3 samples · coverage %4% · freshness budget %5 s")
+                    text: qsTr("%1: %2 valid / %3 samples · coverage %4% · freshness budget %5 s\nInitial wait %6 s (budget %7 s) · uncovered after first sample %8 s")
                         .arg(modelData.label).arg(modelData.validSampleCount).arg(modelData.sampleCount)
                         .arg(root.number(typeof modelData.coverageFraction === "number" ? modelData.coverageFraction * 100 : null, 1))
                         .arg(root.number(modelData.freshnessBudgetMs / 1000, 1))
+                        .arg(root.number(typeof modelData.initialWaitMs === "number" ? modelData.initialWaitMs / 1000 : null, 3))
+                        .arg(root.number(typeof modelData.initialWaitBudgetMs === "number" ? modelData.initialWaitBudgetMs / 1000 : null, 3))
+                        .arg(root.number(typeof modelData.uncoveredAfterFirstSampleMs === "number" ? modelData.uncoveredAfterFirstSampleMs / 1000 : null, 3))
                     textFormat: Text.PlainText
                     wrapMode: Text.WordWrap
                     font.pointSize: ScreenTools.smallFontPointSize
@@ -211,6 +214,14 @@ Rectangle {
             QGCLabel {
                 Layout.fillWidth: true
                 text: root.quality.coverageSemantics || ""
+                textFormat: Text.PlainText
+                wrapMode: Text.WordWrap
+                font.pointSize: ScreenTools.smallFontPointSize
+            }
+
+            QGCLabel {
+                Layout.fillWidth: true
+                text: root.quality.availabilitySemantics || ""
                 textFormat: Text.PlainText
                 wrapMode: Text.WordWrap
                 font.pointSize: ScreenTools.smallFontPointSize

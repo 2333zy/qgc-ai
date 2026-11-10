@@ -40,6 +40,49 @@ QJsonObject coverage(const QJsonObject &report, const QString &key)
     }
     return {};
 }
+
+void telemetry(FlightTelemetryRecorder &recorder, qint64 at)
+{
+    mavlink_message_t message{};
+    const auto record = [&] { recorder.record(message, {}, at); };
+    mavlink_heartbeat_t heartbeat{};
+    mavlink_msg_heartbeat_encode(1, 1, &message, &heartbeat);
+    record();
+    mavlink_extended_sys_state_t state{};
+    state.landed_state = MAV_LANDED_STATE_IN_AIR;
+    mavlink_msg_extended_sys_state_encode(1, 1, &message, &state);
+    record();
+    mavlink_global_position_int_t position{};
+    position.lat = 473970000;
+    position.lon = 85455000;
+    position.alt = 488000;
+    mavlink_msg_global_position_int_encode(1, 1, &message, &position);
+    record();
+    mavlink_attitude_t attitude{};
+    mavlink_msg_attitude_encode(1, 1, &message, &attitude);
+    record();
+    mavlink_gps_raw_int_t gps{};
+    gps.fix_type = GPS_FIX_TYPE_3D_FIX;
+    mavlink_msg_gps_raw_int_encode(1, 1, &message, &gps);
+    record();
+    battery(recorder, at, 0, 90, 16000, -1); // Optional current and temperature remain unknown.
+}
+
+QJsonObject completeRecording(qint64 initialWaitMs = 190, qint64 takeoffMs = 1000)
+{
+    FlightTelemetryRecorder recorder;
+    recorder.start("test-flight");
+    for (qint64 at = initialWaitMs; at <= 10000; at += 500) telemetry(recorder, at);
+    QJsonObject input = recording(recorder.samples());
+    if (takeoffMs >= 0) {
+        QJsonObject session = input.value("session").toObject();
+        QJsonArray events = session.value("events").toArray();
+        events.prepend(QJsonObject{{"type", "takeoff"}, {"offsetMs", takeoffMs}});
+        session.insert("events", events);
+        input.insert("session", session);
+    }
+    return input;
+}
 } // namespace
 
 void FlightReportBuilderTest::_batteryStatisticsAndEvidence()
@@ -120,6 +163,106 @@ void FlightReportBuilderTest::_coverageAndGaps()
     record.insert("session", session);
     QCOMPARE(FlightReportBuilder::build(record).value("metrics").toObject().value("observationDuration").toObject().value("value").toInt(), 10);
     QVERIFY(coverage(FlightReportBuilder::build(recording({}, 0)), "heartbeat").value("coverageFraction").isNull());
+}
+
+void FlightReportBuilderTest::_initialTelemetryWait_data()
+{
+    QTest::addColumn<qint64>("initialWaitMs");
+    QTest::addColumn<qint64>("takeoffMs");
+    QTest::addColumn<QString>("expected");
+    QTest::newRow("no-wait") << qint64(0) << qint64(1000) << QString("available");
+    QTest::newRow("normal-first-packet-delay") << qint64(190) << qint64(1000) << QString("available");
+    QTest::newRow("at-budget-and-takeoff") << qint64(1000) << qint64(1000) << QString("available");
+    QTest::newRow("over-attitude-budget") << qint64(1001) << qint64(2000) << QString("partial");
+    QTest::newRow("after-takeoff") << qint64(190) << qint64(189) << QString("partial");
+    QTest::newRow("unknown-takeoff-time") << qint64(190) << qint64(-1) << QString("partial");
+    QTest::newRow("unknown-takeoff-with-no-wait") << qint64(0) << qint64(-1) << QString("available");
+}
+
+void FlightReportBuilderTest::_initialTelemetryWait()
+{
+    QFETCH(qint64, initialWaitMs);
+    QFETCH(qint64, takeoffMs);
+    QFETCH(QString, expected);
+    const QJsonObject report = FlightReportBuilder::build(completeRecording(initialWaitMs, takeoffMs));
+    const QJsonObject quality = report.value("dataQuality").toObject();
+    QCOMPARE(quality.value("state").toString(), expected);
+    const QJsonObject attitude = coverage(report, "attitude");
+    QCOMPARE(attitude.value("initialWaitMs").toInteger(), initialWaitMs);
+    QCOMPARE(attitude.value("initialWaitBudgetMs").toInteger(), qMin<qint64>(1000, qMax<qint64>(0, takeoffMs)));
+    QCOMPARE(attitude.value("uncoveredAfterFirstSampleMs").toInteger(), 0);
+    QCOMPARE(attitude.value("coveredMs").toInteger(), 10000 - initialWaitMs);
+    QCOMPARE(attitude.value("coverageFraction").toDouble(), (10000 - initialWaitMs) / 10000.0);
+    QVERIFY(!quality.value("availabilitySemantics").toString().isEmpty());
+    const QJsonObject battery = report.value("batteries").toArray().first().toObject();
+    QVERIFY(battery.value("current").toObject().value("maximum").isNull());
+    QVERIFY(battery.value("temperature").toObject().value("maximum").isNull());
+}
+
+void FlightReportBuilderTest::_realGapsRemainPartial_data()
+{
+    QTest::addColumn<QString>("change");
+    for (const QString &change : {QString("one-ms-middle-gap"), QString("invalid-initial-packet"),
+        QString("late-stop"), QString("missing-gps"), QString("observation-gap"), QString("truncated"),
+        QString("dropped"), QString("rejected"), QString("zero-duration")}) {
+        QTest::newRow(qPrintable(change)) << change;
+    }
+}
+
+void FlightReportBuilderTest::_realGapsRemainPartial()
+{
+    QFETCH(QString, change);
+    QJsonObject input = completeRecording(0);
+    if (change == "one-ms-middle-gap" || change == "zero-duration") {
+        FlightTelemetryRecorder recorder;
+        recorder.start("test-flight");
+        telemetry(recorder, 0);
+        if (change != "zero-duration") {
+            telemetry(recorder, 1001);
+            for (qint64 at = 1500; at <= 10000; at += 500) telemetry(recorder, at);
+        }
+        input.insert("samples", recorder.samples());
+    }
+    QJsonArray samples;
+    for (const QJsonValue &entry : input.value("samples").toArray()) {
+        QJsonObject sample = entry.toObject();
+        const QString name = sample.value("source").toObject().value("message").toString();
+        if ((change == "missing-gps" && name == "GPS_RAW_INT")
+            || (change == "late-stop" && sample.value("offsetMs").toInteger() > 8500)) continue;
+        if (change == "invalid-initial-packet" && name == "ATTITUDE" && sample.value("offsetMs").toInteger() == 0) {
+            QJsonObject fields = sample.value("fields").toObject();
+            fields.insert("roll", QJsonObject{{"state", "missing"}, {"unit", "deg"}, {"value", QJsonValue(QJsonValue::Null)}});
+            sample.insert("fields", fields);
+        }
+        sample.insert("sampleIndex", samples.size());
+        samples.append(sample);
+    }
+    if (change == "rejected") {
+        QJsonObject bad = samples.first().toObject();
+        bad.insert("sampleIndex", samples.size());
+        bad.insert("offsetMs", 11000);
+        samples.append(bad);
+    }
+    input.insert("samples", samples);
+    QJsonObject session = input.value("session").toObject();
+    if (change == "observation-gap") session.insert("hadObservationGap", true);
+    if (change == "truncated") session.insert("telemetry", QJsonObject{{"truncated", true}});
+    if (change == "dropped") session.insert("telemetry", QJsonObject{{"droppedCount", 1}});
+    if (change == "zero-duration") {
+        session.insert("observationDurationMs", 0);
+        session.insert("events", QJsonArray{});
+    }
+    input.insert("session", session);
+    const QJsonObject report = FlightReportBuilder::build(input);
+    QCOMPARE(report.value("dataQuality").toObject().value("state").toString(), QStringLiteral("partial"));
+    if (change == "one-ms-middle-gap") {
+        QCOMPARE(coverage(report, "attitude").value("uncoveredAfterFirstSampleMs").toInteger(), 1);
+        QVERIFY(coverage(report, "attitude").value("coverageFraction").toDouble() > 0.999);
+    }
+    if (change == "invalid-initial-packet") {
+        QCOMPARE(coverage(report, "attitude").value("initialWaitMs").toInteger(), 0);
+        QCOMPARE(coverage(report, "attitude").value("uncoveredAfterFirstSampleMs").toInteger(), 500);
+    }
 }
 
 void FlightReportBuilderTest::_outcomes_data()

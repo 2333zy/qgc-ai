@@ -20030,6 +20030,10 @@ Observation ended: %3</source>
       <translation>覆盖率指整个观测时段内，收到的字段数值有效且未超过所示时效的时间占比；不代表 GPS 定位质量或飞机健康。</translation>
     </message>
     <message>
+      <source>Initial receipt waits are allowed only within each source's freshness budget and before confirmed takeoff. Later gaps, invalid data and missing sources remain partial.</source>
+      <translation>仅在各来源时效预算内且不晚于确认起飞时，允许短暂的首包等待；后续缺口、无效数据和缺失来源仍标为部分可用。</translation>
+    </message>
+    <message>
       <source>This basic report summarizes received telemetry and flight-controller messages. Route deviation, attitude tracking and anomaly rules have not been evaluated; no messages does not mean no faults.</source>
       <translation>本报告汇总已收到的遥测和飞控消息，尚未评估航线偏差、姿态跟踪和异常规则；没有消息不代表没有故障。</translation>
     </message>
@@ -20071,8 +20075,8 @@ Mission completion: %3</source>
       <translation>数据完整度：部分可用，请在详情中查看缺口和缺失来源。</translation>
     </message>
     <message>
-      <source>Data availability: the listed fields cover the observation under the stated freshness budgets.</source>
-      <translation>数据完整度：在所示时效内，列出的字段覆盖了本次观测。</translation>
+      <source>Data availability: usable; initial receipt waits are listed below.</source>
+      <translation>数据完整度：可用，首包等待时间见详情。</translation>
     </message>
     <message>
       <source>Report and telemetry saved together locally.</source>
@@ -20151,8 +20155,10 @@ Maximum current: %8 A | maximum temperature: %9 °C</source>
       <translation>保存样本：%1 | 超限丢弃：%2 | 排除样本：%3</translation>
     </message>
     <message>
-      <source>%1: %2 valid / %3 samples · coverage %4% · freshness budget %5 s</source>
-      <translation>%1：%2 条有效 / %3 条样本 · 覆盖率 %4% · 时效 %5 秒</translation>
+      <source>%1: %2 valid / %3 samples · coverage %4% · freshness budget %5 s
+Initial wait %6 s (budget %7 s) · uncovered after first sample %8 s</source>
+      <translation>%1：%2 条有效 / %3 条样本 · 覆盖率 %4% · 时效 %5 秒
+首包等待 %6 秒（预算 %7 秒）· 首包之后缺口 %8 秒</translation>
     </message>
     <message>
       <source>A recording limit was reached. The stored samples or event timeline are incomplete.</source>

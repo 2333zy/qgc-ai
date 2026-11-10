@@ -58,6 +58,8 @@ struct Coverage {
                 {"state", !count ? "missing" : !validCount ? "invalid" : "available"},
                 {"freshnessBudgetMs", budgetMs}, {"coveredMs", final.coveredMs},
                 {"coverageFraction", end > 0 ? QJsonValue(final.coveredMs / double(end)) : QJsonValue(QJsonValue::Null)},
+                {"initialWaitMs", count ? QJsonValue(firstMs) : QJsonValue(QJsonValue::Null)},
+                {"uncoveredAfterFirstSampleMs", count ? QJsonValue(qMax<qint64>(0, end - firstMs - final.coveredMs)) : QJsonValue(QJsonValue::Null)},
                 {"maximumReceiveGapMs", count ? QJsonValue(final.maximumGapMs) : QJsonValue(QJsonValue::Null)},
                 {"firstOffsetMs", count ? QJsonValue(firstMs) : QJsonValue(QJsonValue::Null)},
                 {"lastOffsetMs", count ? QJsonValue(lastMs) : QJsonValue(QJsonValue::Null)}};
@@ -251,14 +253,31 @@ QJsonObject FlightReportBuilder::build(const QJsonObject &record)
     const QJsonObject telemetry = session.value("telemetry").toObject();
     const bool gap = session.value("hadObservationGap").toBool();
     const bool truncated = telemetry.value("truncated").toBool() || session.value("eventsTruncated").toBool();
-    bool partialData = gap || truncated || rejectedSamples > 0;
+    bool partialData = endMs == 0 || gap || truncated || rejectedSamples > 0 || telemetry.value("droppedCount").toInt() > 0;
+    qint64 initialWaitLimitMs = endMs;
+    bool takeoffTimeKnown = false;
+    for (const QJsonValue &entry : timeline) {
+        const QJsonObject event = entry.toObject();
+        const qint64 at = event.value("offsetMs").toInteger(-1);
+        if (event.value("type") == "takeoff" && at >= 0 && at <= endMs) {
+            initialWaitLimitMs = qMin(initialWaitLimitMs, at);
+            takeoffTimeKnown = true;
+        }
+    }
+    // Without monotonic takeoff evidence, do not excuse a potentially airborne gap.
+    if (session.value("takeoffConfirmed").toBool() && !takeoffTimeKnown) initialWaitLimitMs = 0;
     QJsonArray coverage;
     QStringList missingGroups;
     for (const Coverage &group : groups) {
-        const QJsonObject quality = group.finish(endMs);
+        QJsonObject quality = group.finish(endMs);
+        const qint64 initialWaitBudgetMs = qMin<qint64>(group.budgetMs, initialWaitLimitMs);
+        quality.insert("initialWaitBudgetMs", initialWaitBudgetMs);
         coverage.append(quality);
         if (!group.validCount) missingGroups.append(group.label);
-        if (!group.validCount || quality.value("coveredMs").toInteger() < endMs) partialData = true;
+        // Preserve actual coverage from time zero. Only the initial wait for a
+        // source's first packet may be tolerated; every later gap still counts.
+        if (!group.validCount || group.firstMs > initialWaitBudgetMs
+            || quality.value("uncoveredAfterFirstSampleMs").toInteger() > 0) partialData = true;
     }
     const QString outcome = session.value("outcome").toString("unknown");
     const bool landed = outcome == "landed_completed" || outcome == "landed_completion_unknown";
@@ -278,8 +297,9 @@ QJsonObject FlightReportBuilder::build(const QJsonObject &record)
         {"samplesTruncated", telemetry.value("truncated").toBool()}, {"droppedSampleCount", telemetry.value("droppedCount").toInt()},
         {"eventsTruncated", session.value("eventsTruncated").toBool()}, {"rejectedSampleCount", rejectedSamples},
         {"storedSampleCount", samples.size()}, {"sources", coverage}, {"missingGroups", QJsonArray::fromStringList(missingGroups)},
+        {"availabilitySemantics", tr("Initial receipt waits are allowed only within each source's freshness budget and before confirmed takeoff. Later gaps, invalid data and missing sources remain partial.")},
         {"coverageSemantics", tr("Coverage is the portion of observation time with numerically valid received fields inside the stated freshness budget. It does not establish GPS quality or aircraft health.")}};
-    return {{"schemaVersion", 1}, {"format", "qgc-flight-report"}, {"analysisVersion", "s3-basic-1"}, {"revision", 1},
+    return {{"schemaVersion", 1}, {"format", "qgc-flight-report"}, {"analysisVersion", "s3-basic-2"}, {"revision", 1},
         {"source", "qgc_telemetry"}, {"flightId", flightId}, {"vehicleIdentity", identity},
         {"requestId", session.value("requestId")}, {"checkId", session.value("checkId")},
         {"routeContentHash", session.value("routeContentHash")}, {"profile", session.value("profile")},

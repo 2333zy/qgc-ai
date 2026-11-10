@@ -816,7 +816,7 @@ void FlightSessionServiceTest::_flightReportPanelPersistenceAndLayout()
     QScopedPointer<QObject> initial(component.createWithInitialProperties(properties));
     QVERIFY2(initial, qPrintable(component.errorString()));
     QVERIFY(!initial->property("visible").toBool());
-    for (const QString &scenario : {QStringLiteral("landed"), QStringLiteral("interrupted"), QStringLiteral("unsaved")}) {
+    for (const QString &scenario : {QStringLiteral("landed"), QStringLiteral("available"), QStringLiteral("interrupted"), QStringLiteral("unsaved")}) {
         const QVariantMap request = observationRequest();
         const QString id = sessions.beginSession(&vehicle, request, {}, {}, {});
         QVERIFY(!id.isEmpty());
@@ -831,6 +831,20 @@ void FlightSessionServiceTest::_flightReportPanelPersistenceAndLayout()
         battery.voltages[0] = 16000;
         mavlink_msg_battery_status_encode(vehicle.id(), vehicle.defaultComponentId(), &message, &battery);
         emit vehicle.mavlinkMessageReceived(message);
+        if (scenario == "available") {
+            mavlink_global_position_int_t position{};
+            position.lat = 473970000;
+            position.lon = 85455000;
+            mavlink_msg_global_position_int_encode(vehicle.id(), vehicle.defaultComponentId(), &message, &position);
+            emit vehicle.mavlinkMessageReceived(message);
+            mavlink_attitude_t attitude{};
+            mavlink_msg_attitude_encode(vehicle.id(), vehicle.defaultComponentId(), &message, &attitude);
+            emit vehicle.mavlinkMessageReceived(message);
+            mavlink_gps_raw_int_t gps{};
+            gps.fix_type = GPS_FIX_TYPE_3D_FIX;
+            mavlink_msg_gps_raw_int_encode(vehicle.id(), vehicle.defaultComponentId(), &message, &gps);
+            emit vehicle.mavlinkMessageReceived(message);
+        }
         observedHeartbeat(vehicle, true);
         observedLandedState(vehicle, MAV_LANDED_STATE_IN_AIR);
         QTest::qWait(10);
@@ -862,6 +876,14 @@ void FlightSessionServiceTest::_flightReportPanelPersistenceAndLayout()
         QScopedPointer<QObject> panel(component.createWithInitialProperties(properties));
         QVERIFY2(panel, qPrintable(component.errorString()));
         QCOMPARE(panel->property("report").toMap().value("flightId").toString(), id);
+        QCOMPARE(panel->property("report").toMap().value("dataQuality").toMap().value("state").toString(),
+            scenario == "available" ? QStringLiteral("available") : QStringLiteral("partial"));
+        if (scenario == "available") {
+            QObject *quality = panel->findChild<QObject*>(QStringLiteral("flightReportQuality"));
+            QVERIFY(quality);
+            QCOMPARE(quality->property("text").toString(), QCoreApplication::translate("AIFlightReportPanel",
+                "Data availability: usable; initial receipt waits are listed below."));
+        }
         QObject *button = panel->findChild<QObject*>(QStringLiteral("viewFlightReportButton"));
         QVERIFY(button);
         QVERIFY(QMetaObject::invokeMethod(button, "clicked"));
