@@ -1789,8 +1789,27 @@ QJsonObject AIDiagnosticController::_executeImmediateToolCommand(const PendingCo
                                          tr("A proposal requires a current request to fly a route; negated, quoted or "
                                             "hypothetical text cannot prepare one."));
             }
-            mission_execution_for_request_ = QJsonObject::fromVariantMap(service->prepareMissionExecution(vehicle));
-            data.insert(QStringLiteral("execution"), mission_execution_for_request_);
+            if (mission_execution_for_request_.isEmpty())
+            {
+                mission_execution_for_request_ = QJsonObject::fromVariantMap(service->prepareMissionExecution(vehicle));
+            }
+            // A model's later tool round cannot replace the route or renew an expired/cancelled human request.
+            QJsonObject execution = mission_execution_for_request_;
+            const QJsonObject live = QJsonObject::fromVariantMap(service->missionExecution());
+            if (live.value("requestId") == execution.value("requestId"))
+            {
+                for (const QString &key :
+                     {QStringLiteral("state"), QStringLiteral("statusText"), QStringLiteral("reasons")})
+                {
+                    execution.insert(key, live.value(key));
+                }
+            }
+            else
+            {
+                execution.insert("state", QStringLiteral("invalidated"));
+                execution.insert("statusText", tr("Mission confirmation is no longer valid."));
+            }
+            data.insert(QStringLiteral("execution"), execution);
         } else {
             data.insert(QStringLiteral("execution"), QJsonObject::fromVariantMap(service->missionExecution()));
         }

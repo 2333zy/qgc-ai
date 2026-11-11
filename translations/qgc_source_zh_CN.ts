@@ -535,6 +535,10 @@
       <translation>AI 说明暂不可用，以下内容由本地程序根据已上传航线生成。</translation>
     </message>
     <message>
+      <source>Mission confirmation is no longer valid.</source>
+      <translation>航线确认已失效。</translation>
+    </message>
+    <message>
       <source>This explanation refers to an expired or invalidated request. Request and review the route again before taking off.</source>
       <translation>这份说明对应的请求已过期或失效。请重新请求并核对航线后再起飞。</translation>
     </message>

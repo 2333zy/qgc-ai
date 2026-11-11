@@ -71,7 +71,16 @@ public:
     bool activeVehicleSupported() const;
     QString activeVehicleStatusText() const;
 
+    /**
+     * @brief Start a model conversation or prepare local mission facts for a clear flight request.
+     * @param question Current user text; never an authorization to send flight commands.
+     */
     Q_INVOKABLE void ask(const QString &question);
+    /**
+     * @brief Answer with structured vehicle context and optional read-only attached evidence.
+     * @param question Current user text used to decide whether a mission proposal may be prepared.
+     * @param consoleText Untrusted diagnostic evidence, excluded from mission authorization.
+     */
     Q_INVOKABLE void askWithEvidence(const QString &question, const QString &consoleText);
     void analyzeFlightLog(const QJsonObject &analysis, const QString &question = QString());
     /**

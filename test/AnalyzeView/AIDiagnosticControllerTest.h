@@ -39,6 +39,8 @@ private slots:
     void _readOnlyMissionQuestionCannotPrepare();
     void _missionModelFailureKeepsFacts();
     void _missionPlanBindingSurvivesRouteChange();
+    void _modelCannotReplaceBoundMissionProposal_data();
+    void _modelCannotReplaceBoundMissionProposal();
     void _settingsCompatibilityAlias_test();
     void _contextSchemaWithoutVehicle_test();
     void _responseLanguagePolicy_test();

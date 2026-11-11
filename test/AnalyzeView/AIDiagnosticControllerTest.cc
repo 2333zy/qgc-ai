@@ -1217,6 +1217,60 @@ void AIDiagnosticControllerTest::_missionPlanBindingSurvivesRouteChange()
     controller._clearPendingChatState();
 }
 
+void AIDiagnosticControllerTest::_modelCannotReplaceBoundMissionProposal_data()
+{
+    QTest::addColumn<QString>("change");
+    QTest::newRow("route-changed") << QStringLiteral("route");
+    QTest::newRow("cancelled") << QStringLiteral("cancel");
+    QTest::newRow("another-request") << QStringLiteral("replacement");
+}
+
+void AIDiagnosticControllerTest::_modelCannotReplaceBoundMissionProposal()
+{
+    QFETCH(QString, change);
+    _connectMockLink();
+    QVERIFY(_provideReadyMission());
+    AIDiagnosticController controller;
+    _prepareToolConversation(controller, _vehicle);
+    controller._pendingQuestion = QStringLiteral("我要飞当前航线");
+    const QJsonObject initial = _immediateToolResult(controller, "prepare_mission_execution")
+                                    .value("data")
+                                    .toObject()
+                                    .value("execution")
+                                    .toObject();
+    FlightTaskService *service = qgcApp()->flightTaskService();
+    if (change == QStringLiteral("route"))
+    {
+        const auto &items = _vehicle->missionManager()->missionItems();
+        QVERIFY(items.size() >= 2);
+        items.at(1)->setParam7(80);
+        QTRY_COMPARE(service->missionExecution().value("state").toString(), QStringLiteral("invalidated"));
+    }
+    else
+    {
+        service->cancelMissionExecution(initial.value("requestId").toString());
+        if (change == QStringLiteral("replacement"))
+        {
+            service->prepareMissionExecution(_vehicle);
+        }
+    }
+    const QVariantMap before = service->missionExecution();
+    const QJsonObject repeated = _immediateToolResult(controller, "prepare_mission_execution")
+                                     .value("data")
+                                     .toObject()
+                                     .value("execution")
+                                     .toObject();
+    QCOMPARE(service->missionExecution(), before);
+    QCOMPARE(repeated.value("requestId"), initial.value("requestId"));
+    QCOMPARE(repeated.value("missionPlan"), initial.value("missionPlan"));
+    QCOMPARE(repeated.value("expiresAtUtc"), initial.value("expiresAtUtc"));
+    QVERIFY(repeated.value("state").toString() != QStringLiteral("awaiting_confirmation"));
+    QCOMPARE(_mockLink->receivedMavCommandCount(MAV_CMD_COMPONENT_ARM_DISARM), 0);
+    service->cancelMissionExecution(before.value("requestId").toString());
+    controller._setBusy(false);
+    controller._clearPendingChatState();
+}
+
 void AIDiagnosticControllerTest::_settingsCompatibilityAlias_test()
 {
     QCOMPARE(QString::fromLatin1(AIAssistantSettings::settingsGroup), QStringLiteral("AIConsole"));
