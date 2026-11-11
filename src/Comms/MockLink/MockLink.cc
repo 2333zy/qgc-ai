@@ -7,6 +7,13 @@
  *
  ****************************************************************************/
 
+/**
+ * @file MockLink.cc
+ * @brief Simulated vehicle protocol with synchronized worker shutdown before channel release.
+ * @author Codex (disconnect lifecycle update)
+ * @date 2026-11-11
+ * @ingroup Comms
+ */
 #include "MockLink.h"
 #include "LinkManager.h"
 #include "MockLinkFTP.h"
@@ -126,9 +133,28 @@ bool MockLink::_connect()
 
 void MockLink::disconnect()
 {
+    if (QThread::currentThread() != thread())
+    {
+        // The owner drains the worker; a worker-side callback cannot wait for its own send cycle.
+        if (!QMetaObject::invokeMethod(this, &MockLink::disconnect, Qt::QueuedConnection))
+        {
+            qCWarning(MockLinkLog) << "Cannot queue MockLink disconnect on its owning thread";
+        }
+        return;
+    }
+    if (_connected && _worker != nullptr && _workerThread != nullptr && _workerThread->isRunning())
+    {
+        // LinkManager frees MAVLink channels synchronously on disconnected(). Drain the current send cycle first.
+        if (!QMetaObject::invokeMethod(_worker, &MockLinkWorker::stopWork, Qt::BlockingQueuedConnection))
+        {
+            qCWarning(MockLinkLog) << "Cannot stop the MockLink worker; keeping its MAVLink channels allocated";
+            return;
+        }
+    }
     _missionItemHandler->shutdown();
 
-    if (_connected) {
+    if (_connected)
+    {
         _connected = false;
         emit disconnected();
     }
@@ -521,6 +547,11 @@ void MockLink::_writeBytes(const QByteArray &bytes)
 
 void MockLink::_writeBytesQueued(const QByteArray &bytes)
 {
+    // Already queued QGC writes must not parse or answer on channels released by disconnect().
+    if (!_connected || !mavlinkChannelIsSet())
+    {
+        return;
+    }
     if (_inNSH) {
         _handleIncomingNSHBytes(bytes.constData(), bytes.length());
         return;

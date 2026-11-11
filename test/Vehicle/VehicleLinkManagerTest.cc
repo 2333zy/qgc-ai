@@ -7,15 +7,89 @@
  *
  ****************************************************************************/
 
+/**
+ * @file VehicleLinkManagerTest.cc
+ * @brief Verify vehicle connections and channel lifetime while a simulated transmission is in progress.
+ * @author Codex (disconnect regression)
+ * @date 2026-11-11
+ * @ingroup VehicleTest
+ */
 #include "VehicleLinkManagerTest.h"
-#include "MockLink.h"
+
+#include <QtCore/QScopeGuard>
+#include <QtCore/QSemaphore>
+#include <QtCore/QThread>
+#include <QtTest/QSignalSpy>
+#include <QtTest/QTest>
+#include <atomic>
+#include <chrono>
+#include <thread>
+
 #include "LinkManager.h"
+#include "MockLink.h"
+#include "MultiSignalSpyV2.h"
 #include "MultiVehicleManager.h"
 #include "Vehicle.h"
-#include "MultiSignalSpyV2.h"
 
-#include <QtTest/QTest>
-#include <QtTest/QSignalSpy>
+namespace
+{
+// Metadata downloads may exceed three seconds on Windows; match UnitTest's initial-connect allowance.
+constexpr int INITIAL_CONNECT_TIMEOUT_MS = 30000;
+}  // namespace
+
+void VehicleLinkManagerTest::_disconnectWaitsForMockTransmission()
+{
+    _connectMockLink();
+    QVERIFY(_mockLink);
+    const auto retained_link = LinkManager::instance()->sharedLinkInterfacePointerForLink(_mockLink);
+    QVERIFY(retained_link);
+    QSemaphore entered;
+    QSemaphore release;
+    std::atomic<bool> has_blocked{false};
+    std::atomic<bool> is_transmitting{false};
+    bool was_disconnected_during_transmission = false;
+    const auto block_connection = connect(
+        _mockLink, &LinkInterface::bytesReceived, this,
+        [&]
+        {
+            if (QThread::currentThread() == thread() || has_blocked.exchange(true))
+            {
+                return;
+            }
+            is_transmitting.store(true);
+            entered.release();
+            release.acquire();
+            is_transmitting.store(false);
+        },
+        Qt::DirectConnection);
+    const auto observe_connection = connect(_mockLink, &LinkInterface::disconnected, this,
+                                            [&] { was_disconnected_during_transmission = is_transmitting.load(); });
+    const auto unblock = qScopeGuard(
+        [&]
+        {
+            release.release();
+            if (_mockLink != nullptr)
+            {
+                _disconnectMockLink();
+            }
+            disconnect(block_connection);
+            disconnect(observe_connection);
+        });
+    constexpr int TRANSMISSION_WAIT_MS = 2000;
+    QVERIFY(entered.tryAcquire(1, TRANSMISSION_WAIT_MS));
+    // Keep the worker inside a periodic send while the main thread requests disconnect.
+    std::thread release_worker(
+        [&]
+        {
+            constexpr auto DISCONNECT_OVERLAP_DELAY = std::chrono::milliseconds(50);
+            std::this_thread::sleep_for(DISCONNECT_OVERLAP_DELAY);
+            release.release();
+        });
+    _disconnectMockLink();
+    release_worker.join();
+    QVERIFY(!was_disconnected_during_transmission);
+    QVERIFY(!retained_link->isConnected());
+}
 
 void VehicleLinkManagerTest::init()
 {
@@ -60,13 +134,12 @@ void VehicleLinkManagerTest::_simpleLinkTest()
     Vehicle *const vehicle = MultiVehicleManager::instance()->activeVehicle();
     QVERIFY(vehicle);
     QSignalSpy spyVehicleDelete(vehicle, &QObject::destroyed);
-    QSignalSpy spyVehicleInitialConnectComplete(vehicle, &Vehicle::initialConnectComplete);
 
     QCOMPARE(mockConfig.use_count(), 2); // Refs: This method, MockLink
     QCOMPARE(mockLink.use_count(), 3); // Refs: This method, LinkManager, Vehicle
 
     // We wait for the full initial connect sequence to complete to catch anby ComponentInformationManager bugs
-    QCOMPARE(spyVehicleInitialConnectComplete.wait(3000), true);
+    QTRY_VERIFY_WITH_TIMEOUT(vehicle->isInitialConnectComplete(), INITIAL_CONNECT_TIMEOUT_MS);
 
     mockLink->disconnect();
 
@@ -102,8 +175,7 @@ void VehicleLinkManagerTest::_simpleCommLossTest()
     QCOMPARE(MultiVehicleManager::instance()->vehicles()->count(), 1);
     Vehicle* vehicle = MultiVehicleManager::instance()->activeVehicle();
     QVERIFY(vehicle);
-    QSignalSpy spyVehicleInitialConnectComplete(vehicle, &Vehicle::initialConnectComplete);
-    QCOMPARE(spyVehicleInitialConnectComplete.wait(3000), true);
+    QTRY_VERIFY_WITH_TIMEOUT(vehicle->isInitialConnectComplete(), INITIAL_CONNECT_TIMEOUT_MS);
 
     QSignalSpy spyCommLostChanged(vehicle->vehicleLinkManager(), &VehicleLinkManager::communicationLostChanged);
     pMockLink->setCommLost(true);
@@ -146,8 +218,7 @@ void VehicleLinkManagerTest::_multiLinkSingleVehicleTest()
     VehicleLinkManager *const vehicleLinkManager = vehicle->vehicleLinkManager();
     QVERIFY(vehicle);
     QVERIFY(vehicleLinkManager);
-    QSignalSpy spyVehicleInitialConnectComplete(vehicle, &Vehicle::initialConnectComplete);
-    QCOMPARE(spyVehicleInitialConnectComplete.wait(3000), true);
+    QTRY_VERIFY_WITH_TIMEOUT(vehicle->isInitialConnectComplete(), INITIAL_CONNECT_TIMEOUT_MS);
 
     // The first link to start sending a heartbeat will be the primary link.
     // Depending on how the thread scheduling works, that could be the mockLink2.
@@ -238,8 +309,7 @@ void VehicleLinkManagerTest::_connectionRemovedTest()
     QCOMPARE(spyVehicleCreate.wait(1000), true);
     Vehicle *const vehicle = MultiVehicleManager::instance()->activeVehicle();
     QVERIFY(vehicle);
-    QSignalSpy spyVehicleInitialConnectComplete(vehicle, &Vehicle::initialConnectComplete);
-    QCOMPARE(spyVehicleInitialConnectComplete.wait(3000), true);
+    QTRY_VERIFY_WITH_TIMEOUT(vehicle->isInitialConnectComplete(), INITIAL_CONNECT_TIMEOUT_MS);
 
     QSignalSpy spyCommLostChanged(vehicle->vehicleLinkManager(), &VehicleLinkManager::communicationLostChanged);
 

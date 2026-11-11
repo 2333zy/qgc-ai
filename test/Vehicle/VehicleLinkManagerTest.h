@@ -7,6 +7,13 @@
  *
  ****************************************************************************/
 
+/**
+ * @file VehicleLinkManagerTest.h
+ * @brief Vehicle link lifecycle regressions, including in-progress MockLink transmission.
+ * @author Codex (disconnect regression)
+ * @date 2026-11-11
+ * @ingroup VehicleTest
+ */
 #pragma once
 
 #include "UnitTest.h"
@@ -23,6 +30,7 @@ protected:
 
 private slots:
     void _simpleLinkTest();
+    void _disconnectWaitsForMockTransmission();
     void _simpleCommLossTest();
     void _multiLinkSingleVehicleTest();
     void _connectionRemovedTest();
