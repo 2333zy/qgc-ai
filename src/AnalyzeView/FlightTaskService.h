@@ -11,7 +11,7 @@
 #include "FlightSessionService.h"
 #include "FlightLogAnalysisService.h"
 
-/// Application-owned preflight, mission proposals, and human-confirmed startup.
+/// Application-owned flight-controller readiness, mission proposals, and human-confirmed startup.
 class FlightTaskService : public QObject
 {
     Q_OBJECT
@@ -25,8 +25,8 @@ class FlightTaskService : public QObject
 public:
     explicit FlightTaskService(QObject *parent = nullptr);
     PreflightCheckController *preflight() { return &_preflight; }
-    QVariantMap missionReadiness() const { return _preflight.missionReadiness(); }
-    bool canConfirmMission() const { return _preflight.canConfirmMission(); }
+    QVariantMap missionReadiness() const;
+    bool canConfirmMission() const { return missionReadiness().value(QStringLiteral("canConfirm")).toBool(); }
     QVariantMap missionExecution() const { return _missionExecution; }
     FlightSessionService *sessions() { return &_sessions; }
     FlightLogAnalysisService *logAnalysis() { return &_logAnalysis; }
@@ -44,23 +44,24 @@ private:
     friend class FlightTaskServiceTest;
     friend class FlightSessionServiceTest;
     void _activeVehicleChanged(Vehicle *vehicle);
-    void _scheduleAutomaticCheck();
-    void _runAutomaticCheck();
+    void _notifyReadiness();
+    QStringList _nativePermissionProblems() const;
     void _refreshMissionExecution();
     QStringList _confirmationProblems() const;
     QStringList _localControlProblems() const;
     void _setMissionState(const QString &state, const QString &text, const QStringList &reasons = {});
     bool _missionStartInProgress() const;
-    QStringList _startProblems(bool evaluatePreflight) const;
+    QStringList _startProblems(bool checkPermissions) const;
     void _advanceMissionStart();
     void _interruptMissionStart(const QString &reason);
 
+    // Legacy manual diagnostics remain independent of mission authorization.
     PreflightCheckController _preflight;
     FlightSessionService _sessions;
     FlightLogAnalysisService _logAnalysis;
     QPointer<Vehicle> _activeVehicle;
     QList<QMetaObject::Connection> _vehicleConnections;
-    QTimer _automaticCheckTimer;
+    QString _vehicleSessionId;
     QTimer _missionTimer;
     QElapsedTimer _confirmationAge;
     QPointer<Vehicle> _missionVehicle;

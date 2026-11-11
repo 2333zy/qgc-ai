@@ -27,10 +27,6 @@ bool FlightTaskServiceTest::_prepareReady(FlightTaskService &service, bool withS
     if (!_vehicle || !_mockLink) return false;
     _mockLink->setBattery2VoltageAvailable(true);
     if (!provideMissionRoute(_vehicle, withSpeedSetting)) return false;
-    // An upload can start asynchronous automatic collection. These cases test
-    // explicit checks, so finish setup before collecting a fresh report.
-    service._automaticCheckTimer.stop();
-    service.preflight()->cancel();
     mavlink_message_t message{};
     mavlink_mission_current_t current{};
     current.seq = 0;
@@ -45,7 +41,6 @@ bool FlightTaskServiceTest::_prepareReady(FlightTaskService &service, bool withS
         static_cast<int>((8.5455 + offset) * 1e7), static_cast<int>(488.056 * 1000))) return false;
     _vehicle->healthAndArmingCheckReport()->setModeGroups(1, 2);
     _vehicle->healthAndArmingCheckReport()->update(MAV_COMP_ID_AUTOPILOT1, permissionResults(true), 0);
-    service.preflight()->startCheck();
     _mockLink->clearReceivedMavCommandCounts();
     return service.canConfirmMission();
 }
@@ -59,6 +54,43 @@ void FlightTaskServiceTest::_proposalRequiresReadiness()
     const QVariantMap request = service.prepareMissionExecution(_vehicle);
     QCOMPARE(request.value("state").toString(), QStringLiteral("blocked"));
     QVERIFY(!request.value("reasons").toStringList().isEmpty());
+    QCOMPARE(_mockLink->receivedMavCommandCount(MAV_CMD_COMPONENT_ARM_DISARM), 0);
+}
+
+void FlightTaskServiceTest::_nativeReadiness_data()
+{
+    QTest::addColumn<QString>("change");
+    QTest::addColumn<bool>("allowed");
+    QTest::newRow("native-permission-without-local-report") << QString() << true;
+    QTest::newRow("no-native-report") << QStringLiteral("missing") << false;
+    QTest::newRow("mission-permission-unknown") << QStringLiteral("unknown") << false;
+    QTest::newRow("can-arm-but-cannot-start-mission") << QStringLiteral("denied") << false;
+    QTest::newRow("local-battery-threshold-ignored") << QStringLiteral("battery") << true;
+    QTest::newRow("invalid-home-not-an-extra-gate") << QStringLiteral("home") << true;
+}
+
+void FlightTaskServiceTest::_nativeReadiness()
+{
+    QFETCH(QString, change);
+    QFETCH(bool, allowed);
+    _connectMockLink();
+    FlightTaskService service;
+    QVERIFY(_prepareReady(service));
+    auto *report = _vehicle->healthAndArmingCheckReport();
+    if (change == "missing") report->invalidate();
+    else if (change == "unknown") report->setModeGroups(1, -1);
+    else if (change == "denied") {
+        report->update(MAV_COMP_ID_AUTOPILOT1, permissionResults(false), 0);
+        QVERIFY(report->canArm());
+        QVERIFY(!report->canStartMission());
+    } else if (change == "battery") service.preflight()->setMinimumBatteryPercent(100);
+    else if (change == "home") QVERIFY(provideHomeTelemetry(_vehicle, _mockLink, 1000000000));
+    QCOMPARE(service.canConfirmMission(), allowed);
+    QCOMPARE(service.missionReadiness().value("source").toString(), QStringLiteral("flight_controller"));
+    QVERIFY(service.preflight()->report().isEmpty());
+    const QVariantMap request = service.prepareMissionExecution(_vehicle);
+    QCOMPARE(request.value("state").toString(), allowed ? QStringLiteral("awaiting_confirmation") : QStringLiteral("blocked"));
+    service.confirmMissionExecution("wrong-id");
     QCOMPARE(_mockLink->receivedMavCommandCount(MAV_CMD_COMPONENT_ARM_DISARM), 0);
 }
 
@@ -88,8 +120,8 @@ void FlightTaskServiceTest::_proposalBindingAndCancellation()
 void FlightTaskServiceTest::_proposalInvalidation_data()
 {
     QTest::addColumn<QString>("change");
-    for (const QString &change : {QStringLiteral("expiry"), QStringLiteral("recheck"), QStringLiteral("mission"),
-        QStringLiteral("home"), QStringLiteral("battery"), QStringLiteral("vehicle"), QStringLiteral("disconnect")}) {
+    for (const QString &change : {QStringLiteral("expiry"), QStringLiteral("permission"), QStringLiteral("mission"),
+        QStringLiteral("missing"), QStringLiteral("link-reset"), QStringLiteral("vehicle"), QStringLiteral("disconnect")}) {
         QTest::newRow(qPrintable(change)) << change;
     }
 }
@@ -103,10 +135,10 @@ void FlightTaskServiceTest::_proposalInvalidation()
     const QVariantMap original = service.prepareMissionExecution(_vehicle);
     QCOMPARE(original.value("state").toString(), QStringLiteral("awaiting_confirmation"));
     if (change == "expiry") service._confirmationTimeoutMs = 0;
-    else if (change == "recheck") service.preflight()->startCheck();
+    else if (change == "permission") _vehicle->healthAndArmingCheckReport()->update(MAV_COMP_ID_AUTOPILOT1, permissionResults(false), 0);
     else if (change == "mission") _vehicle->missionManager()->missionItems().at(1)->setParam7(30);
-    else if (change == "home") QVERIFY(provideHomeTelemetry(_vehicle, _mockLink, 374220500));
-    else if (change == "battery") service.preflight()->setMinimumBatteryPercent(95);
+    else if (change == "missing") _vehicle->healthAndArmingCheckReport()->invalidate();
+    else if (change == "link-reset") emit _vehicle->vehicleLinkManager()->primaryLinkChanged();
     else if (change == "vehicle") service._activeVehicleChanged(nullptr);
     else _disconnectMockLink();
     service._refreshMissionExecution();
@@ -143,7 +175,6 @@ void FlightTaskServiceTest::_proposalRequiresMissionStart()
         mavlink_msg_mission_current_encode(_vehicle->id(), MAV_COMP_ID_AUTOPILOT1, &message, &current);
         QVERIFY(receiveTelemetry(_vehicle, _mockLink, message));
     }
-    service.preflight()->startCheck();
     QVERIFY(service.canConfirmMission());
     const QVariantMap request = service.prepareMissionExecution(_vehicle);
     QCOMPARE(request.value("state").toString(), QStringLiteral("blocked"));
@@ -204,7 +235,6 @@ void FlightTaskServiceTest::_missionSpeedPrefix()
         items.at(1)->setParam7(0);
         items.at(2)->setCommand(MAV_CMD_NAV_TAKEOFF);
     }
-    service.preflight()->startCheck();
     QVERIFY(service.canConfirmMission());
     const QVariantMap request = service.prepareMissionExecution(_vehicle);
     QCOMPARE(request.value("state").toString(), accepted ? QStringLiteral("awaiting_confirmation") : QStringLiteral("blocked"));
@@ -299,7 +329,7 @@ void FlightTaskServiceTest::_missionStartIsConfirmedByTelemetry()
     QCOMPARE(_mockLink->receivedMavCommandCount(MAV_CMD_COMPONENT_ARM_DISARM), 1);
     QCOMPARE(service.prepareMissionExecution(_vehicle).value("requestId").toString(), id);
     QCOMPARE(service.missionExecution().value("state").toString(), QStringLiteral("started"));
-    QVERIFY(!service.preflight()->resultCurrent());
+    QVERIFY(service.preflight()->report().isEmpty());
     // Session observers remain bound to the original aircraft after a view switch.
     QCOMPARE(service.sessions()->currentSession().value("state").toString(), QStringLiteral("airborne"));
     const QVariant flightId = service.sessions()->currentSession().value("flightId");
@@ -320,14 +350,16 @@ void FlightTaskServiceTest::_missionStartIsConfirmedByTelemetry()
 
 void FlightTaskServiceTest::_missionStartHomeUpdateAfterArming_data()
 {
-    QTest::addColumn<bool>("duringArming");
-    QTest::newRow("arming") << true;
-    QTest::newRow("waiting-for-takeoff") << false;
+    QTest::addColumn<QString>("stage");
+    QTest::newRow("awaiting-confirmation") << QStringLiteral("awaiting_confirmation");
+    QTest::newRow("before-arming") << QStringLiteral("setting_mode");
+    QTest::newRow("arming") << QStringLiteral("arming");
+    QTest::newRow("waiting-for-takeoff") << QStringLiteral("waiting_takeoff");
 }
 
 void FlightTaskServiceTest::_missionStartHomeUpdateAfterArming()
 {
-    QFETCH(bool, duringArming);
+    QFETCH(QString, stage);
     _connectMockLink();
     FlightTaskService service;
     QVERIFY2(_prepareReady(service), qPrintable(QJsonDocument(QJsonObject::fromVariantMap(service.missionReadiness())).toJson()));
@@ -344,17 +376,20 @@ void FlightTaskServiceTest::_missionStartHomeUpdateAfterArming()
     connect(&service, &FlightTaskService::missionExecutionChanged, &service, [&] {
         const QString state = service.missionExecution().value("state").toString();
         startupStates.append(state);
-        // Exercise Home arriving as soon as the arm request is committed, before
-        // armed telemetry can move the startup state to waiting_takeoff.
-        if (duringArming && state == "arming" && !homeReceived) updateHome();
+        if (state == stage && !homeReceived) updateHome();
     });
+    if (stage == "awaiting_confirmation") {
+        updateHome();
+        service._refreshMissionExecution();
+        QCOMPARE(service.missionExecution().value("state").toString(), QStringLiteral("awaiting_confirmation"));
+        QCOMPARE(service.missionExecution().value("requestId"), proposal.value("requestId"));
+    }
     service.confirmMissionExecution(id);
     QTRY_COMPARE_WITH_TIMEOUT(service.missionExecution().value("state").toString(), QStringLiteral("waiting_takeoff"), 5000);
-    if (!duringArming) updateHome();
     QVERIFY(homeReceived);
     service._advanceMissionStart(); // Also exercises the snapshot comparison.
     QCOMPARE(service.missionExecution().value("state").toString(), QStringLiteral("waiting_takeoff"));
-    QVERIFY(service.sessions()->currentSession().value("homeReferenceChanged").toBool());
+    if (stage != "awaiting_confirmation") QVERIFY(service.sessions()->currentSession().value("homeReferenceChanged").toBool());
     QCOMPARE(service.missionExecution().value("home"), proposal.value("home"));
     QCOMPARE(service.sessions()->currentSession().value("startupState").toString(), QStringLiteral("waiting_takeoff"));
     QVERIFY(!startupStates.contains("unverified"));
@@ -430,14 +465,14 @@ void FlightTaskServiceTest::_missionStartFailure()
     service.confirmMissionExecution(id);
     QCOMPARE(_mockLink->receivedMavCommandCount(MAV_CMD_COMPONENT_ARM_DISARM), arms);
     const QVariantMap repeated = service.prepareMissionExecution(_vehicle);
-    QCOMPARE(repeated.value("state").toString(), QStringLiteral("blocked")); // New checks required for any retry.
+    QCOMPARE(repeated.value("state").toString(), QStringLiteral("blocked")); // An unresolved flight observation prevents a retry.
 }
 
 void FlightTaskServiceTest::_missionStartInterrupted_data()
 {
     QTest::addColumn<QString>("change");
-    for (const QString &change : {QStringLiteral("battery"), QStringLiteral("route"), QStringLiteral("current-item"), QStringLiteral("reupload"),
-        QStringLiteral("home"), QStringLiteral("recheck"), QStringLiteral("vehicle"), QStringLiteral("disconnect")}) {
+    for (const QString &change : {QStringLiteral("permission"), QStringLiteral("route"), QStringLiteral("current-item"), QStringLiteral("reupload"),
+        QStringLiteral("missing"), QStringLiteral("link-reset"), QStringLiteral("vehicle"), QStringLiteral("disconnect")}) {
         QTest::newRow(qPrintable(change)) << change;
     }
 }
@@ -450,7 +485,7 @@ void FlightTaskServiceTest::_missionStartInterrupted()
     QVERIFY2(_prepareReady(service), qPrintable(QJsonDocument(QJsonObject::fromVariantMap(service.missionReadiness())).toJson()));
     const QString id = service.prepareMissionExecution(_vehicle).value("requestId").toString();
     service.confirmMissionExecution(id);
-    if (change == "battery") service.preflight()->setMinimumBatteryPercent(95);
+    if (change == "permission") _vehicle->healthAndArmingCheckReport()->update(MAV_COMP_ID_AUTOPILOT1, permissionResults(false), 0);
     else if (change == "route") _vehicle->missionManager()->missionItems().at(1)->setParam7(30);
     else if (change == "current-item") {
         mavlink_message_t message{};
@@ -459,8 +494,8 @@ void FlightTaskServiceTest::_missionStartInterrupted()
         mavlink_msg_mission_current_encode(_vehicle->id(), MAV_COMP_ID_AUTOPILOT1, &message, &current);
         QVERIFY(receiveTelemetry(_vehicle, _mockLink, message));
     } else if (change == "reupload") QVERIFY(provideMissionRoute(_vehicle));
-    else if (change == "home") QVERIFY(provideHomeTelemetry(_vehicle, _mockLink, 374220500));
-    else if (change == "recheck") service.preflight()->startCheck();
+    else if (change == "missing") _vehicle->healthAndArmingCheckReport()->invalidate();
+    else if (change == "link-reset") emit _vehicle->vehicleLinkManager()->primaryLinkChanged();
     else if (change == "vehicle") service._activeVehicleChanged(nullptr);
     else _disconnectMockLink();
     QTRY_COMPARE_WITH_TIMEOUT(service.missionExecution().value("state").toString(), QStringLiteral("failed"), 2000);

@@ -9,6 +9,8 @@ class FlightTaskServiceTest : public UnitTest
     Q_OBJECT
 private slots:
     void _proposalRequiresReadiness();
+    void _nativeReadiness_data();
+    void _nativeReadiness();
     void _proposalBindingAndCancellation();
     void _proposalInvalidation_data();
     void _proposalInvalidation();

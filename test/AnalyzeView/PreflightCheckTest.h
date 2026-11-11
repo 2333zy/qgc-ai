@@ -42,6 +42,6 @@ private slots:
     void _missionReadinessInvalidation_data();
     void _missionReadinessInvalidation();
     void _missionReadinessRequiresRecheck();
-    void _applicationOwnedServiceAutoChecks();
+    void _applicationOwnedServiceDoesNotAutoCheck();
     void _panelLoadsAndDisplaysEvidence();
 };

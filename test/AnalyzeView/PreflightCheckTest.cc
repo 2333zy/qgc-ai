@@ -793,48 +793,48 @@ void PreflightCheckTest::_missionReadinessStates()
     QVERIFY(provideHomeTelemetry(_vehicle, _mockLink));
     _vehicle->healthAndArmingCheckReport()->setModeGroups(1, 2);
     _vehicle->healthAndArmingCheckReport()->update(MAV_COMP_ID_AUTOPILOT1, permissionResults(true), 0);
-    FlightTaskService service;
-    PreflightCheckController *controller = service.preflight();
-    QSignalSpy changes(&service, &FlightTaskService::missionReadinessChanged);
-    QCOMPARE(service.missionReadiness().value(QStringLiteral("state")).toString(), QStringLiteral("unchecked"));
-    QVERIFY(!service.canConfirmMission());
+    PreflightCheckController local;
+    PreflightCheckController *controller = &local;
+    QSignalSpy changes(controller, &PreflightCheckController::missionReadinessChanged);
+    QCOMPARE(controller->missionReadiness().value(QStringLiteral("state")).toString(), QStringLiteral("unchecked"));
+    QVERIFY(!controller->canConfirmMission());
     controller->startCheck();
     QVERIFY(!controller->busy());
-    QCOMPARE(service.missionReadiness().value(QStringLiteral("state")).toString(), QStringLiteral("ready"));
-    QVERIFY(service.canConfirmMission());
+    QCOMPARE(controller->missionReadiness().value(QStringLiteral("state")).toString(), QStringLiteral("ready"));
+    QVERIFY(controller->canConfirmMission());
     QVERIFY(changes.count() > 0);
-    QVERIFY(service.missionReadiness().value(QStringLiteral("reasons")).toStringList().isEmpty());
-    QVERIFY(!service.missionReadiness().value(QStringLiteral("completePreflight")).toBool());
+    QVERIFY(controller->missionReadiness().value(QStringLiteral("reasons")).toStringList().isEmpty());
+    QVERIFY(!controller->missionReadiness().value(QStringLiteral("completePreflight")).toBool());
 
     // The report remains historical evidence when a critical state changes.
     const QVariantMap passedReport = controller->report();
     _vehicle->healthAndArmingCheckReport()->update(MAV_COMP_ID_AUTOPILOT1, permissionResults(false), 0);
-    QVERIFY(!service.canConfirmMission());
+    QVERIFY(!controller->canConfirmMission());
     QVERIFY(!controller->resultCurrent());
     QCOMPARE(controller->report(), passedReport);
     controller->startCheck();
-    QCOMPARE(service.missionReadiness().value(QStringLiteral("state")).toString(), QStringLiteral("blocked"));
-    QVERIFY(!service.missionReadiness().value(QStringLiteral("reasons")).toStringList().isEmpty());
+    QCOMPARE(controller->missionReadiness().value(QStringLiteral("state")).toString(), QStringLiteral("blocked"));
+    QVERIFY(!controller->missionReadiness().value(QStringLiteral("reasons")).toStringList().isEmpty());
 
     // A collection timeout is incomplete, and a cancelled recheck cannot revive it.
     _vehicle->healthAndArmingCheckReport()->invalidate();
     controller->_dataWaitTimeoutMs = 0;
     controller->startCheck();
-    QCOMPARE(service.missionReadiness().value(QStringLiteral("state")).toString(), QStringLiteral("incomplete"));
+    QCOMPARE(controller->missionReadiness().value(QStringLiteral("state")).toString(), QStringLiteral("incomplete"));
     controller->_dataWaitTimeoutMs = 10000;
     controller->startCheck();
-    QCOMPARE(service.missionReadiness().value(QStringLiteral("state")).toString(), QStringLiteral("checking"));
-    QVERIFY(!service.canConfirmMission());
+    QCOMPARE(controller->missionReadiness().value(QStringLiteral("state")).toString(), QStringLiteral("checking"));
+    QVERIFY(!controller->canConfirmMission());
     controller->cancel();
-    QVERIFY(!service.canConfirmMission());
-    QCOMPARE(service.missionReadiness().value(QStringLiteral("state")).toString(), QStringLiteral("expired"));
+    QVERIFY(!controller->canConfirmMission());
+    QCOMPARE(controller->missionReadiness().value(QStringLiteral("state")).toString(), QStringLiteral("expired"));
     // A route without an end action remains a warning, even when its other checks pass.
     _vehicle->healthAndArmingCheckReport()->update(MAV_COMP_ID_AUTOPILOT1, permissionResults(true), 0);
     controller->_dataWaitTimeoutMs = 0;
     _vehicle->missionManager()->missionItems().last()->setCommand(MAV_CMD_NAV_WAYPOINT);
     controller->startCheck();
-    QCOMPARE(service.missionReadiness().value(QStringLiteral("state")).toString(), QStringLiteral("warning"));
-    QVERIFY(!service.canConfirmMission());
+    QCOMPARE(controller->missionReadiness().value(QStringLiteral("state")).toString(), QStringLiteral("warning"));
+    QVERIFY(!controller->canConfirmMission());
 }
 
 void PreflightCheckTest::_missionReadinessInvalidation_data()
@@ -952,17 +952,20 @@ void PreflightCheckTest::_missionReadinessRequiresRecheck()
     QCOMPARE(controller.reportHistory().size(), 2);
 }
 
-void PreflightCheckTest::_applicationOwnedServiceAutoChecks()
+void PreflightCheckTest::_applicationOwnedServiceDoesNotAutoCheck()
 {
     _connectMockLink();
     FlightTaskService service;
-    service.preflight()->_dataWaitTimeoutMs = 30;
     QSignalSpy reports(service.preflight(), &PreflightCheckController::reportChanged);
-    QTRY_COMPARE_WITH_TIMEOUT(reports.count(), 1, 1500);
+    QVERIFY(provideMissionRoute(_vehicle));
+    _vehicle->healthAndArmingCheckReport()->setModeGroups(1, 2);
+    _vehicle->healthAndArmingCheckReport()->update(MAV_COMP_ID_AUTOPILOT1, permissionResults(true), 0);
+    QTest::qWait(100);
+    QCOMPARE(reports.count(), 0);
     QVERIFY(!service.preflight()->busy());
-    QVERIFY(!service.preflight()->report().isEmpty());
-    QVERIFY(!service.canConfirmMission());
-    QCOMPARE(service.preflight()->reportHistory().size(), 1);
+    QVERIFY(service.preflight()->report().isEmpty());
+    QVERIFY(service.canConfirmMission());
+    QVERIFY(service.preflight()->reportHistory().isEmpty());
 }
 
 void PreflightCheckTest::_panelLoadsAndDisplaysEvidence()

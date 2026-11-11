@@ -3,6 +3,7 @@
 #include "AIDiagnosticContextBuilder.h"
 #include "AppSettings.h"
 #include "FirmwarePlugin.h"
+#include "HealthAndArmingCheckReport.h"
 #include "MissionManager.h"
 #include "MultiVehicleManager.h"
 #include "ParameterManager.h"
@@ -13,13 +14,22 @@
 #include "VehicleLinkManager.h"
 
 #include <QtCore/QDateTime>
+#include <QtCore/QCryptographicHash>
 #include <QtCore/QJsonArray>
+#include <QtCore/QJsonDocument>
 #include <QtCore/QUuid>
 
 #include <cmath>
 #include <utility>
 
 namespace {
+
+QString missionSignature(const QJsonObject &snapshot)
+{
+    return QString::fromLatin1(QCryptographicHash::hash(
+        QJsonDocument(snapshot.value(QStringLiteral("mission")).toObject()).toJson(QJsonDocument::Compact),
+        QCryptographicHash::Sha256).toHex());
+}
 
 bool isQgcSpeedSetting(const QJsonObject &item)
 {
@@ -48,19 +58,8 @@ FlightTaskService::FlightTaskService(QObject *parent)
     , _sessions(this)
     , _logAnalysis(&_sessions, this)
 {
-    connect(&_preflight, &PreflightCheckController::missionReadinessChanged, this, &FlightTaskService::missionReadinessChanged);
-    connect(&_preflight, &PreflightCheckController::missionReadinessChanged, this, &FlightTaskService::_refreshMissionExecution);
-    connect(&_preflight, &PreflightCheckController::profileChanged, this, [this] {
-        _interruptMissionStart(tr("The preflight profile changed during mission start."));
-    });
-    connect(&_preflight, &PreflightCheckController::busyChanged, this, [this] {
-        if (_preflight.busy()) _interruptMissionStart(tr("A new preflight check interrupted mission start."));
-    });
     _missionTimer.setInterval(100);
     connect(&_missionTimer, &QTimer::timeout, this, &FlightTaskService::_refreshMissionExecution);
-    _automaticCheckTimer.setSingleShot(true);
-    _automaticCheckTimer.setInterval(0);
-    connect(&_automaticCheckTimer, &QTimer::timeout, this, &FlightTaskService::_runAutomaticCheck);
     connect(MultiVehicleManager::instance(), &MultiVehicleManager::activeVehicleChanged,
             this, &FlightTaskService::_activeVehicleChanged);
     _activeVehicleChanged(MultiVehicleManager::instance()->activeVehicle());
@@ -68,39 +67,45 @@ FlightTaskService::FlightTaskService(QObject *parent)
 
 void FlightTaskService::_activeVehicleChanged(Vehicle *vehicle)
 {
-    _automaticCheckTimer.stop();
     for (const auto &connection : std::as_const(_vehicleConnections)) disconnect(connection);
     _vehicleConnections.clear();
     _activeVehicle = vehicle;
-    _refreshMissionExecution();
+    _vehicleSessionId = QUuid::createUuid().toString(QUuid::WithoutBraces);
+    _notifyReadiness();
 
     if (!vehicle) return;
 
-    _vehicleConnections.append(connect(vehicle, &Vehicle::initialConnectComplete, this, [this] {
-        _scheduleAutomaticCheck();
-    }));
+    _vehicleConnections.append(connect(vehicle, &Vehicle::initialConnectComplete, this, &FlightTaskService::_notifyReadiness));
     _vehicleConnections.append(connect(vehicle->parameterManager(), &ParameterManager::parametersReadyChanged,
-                                      this, [this](bool ready) {
-        if (ready) _scheduleAutomaticCheck();
-    }));
+                                      this, &FlightTaskService::_notifyReadiness));
     _vehicleConnections.append(connect(vehicle->missionManager(), &MissionManager::newMissionItemsAvailable,
-                                      this, [this](bool) {
-        _scheduleAutomaticCheck();
-    }));
+                                      this, &FlightTaskService::_notifyReadiness));
     _vehicleConnections.append(connect(vehicle->missionManager(), &MissionManager::inProgressChanged, this, [this](bool inProgress) {
         if (inProgress) _interruptMissionStart(tr("Mission synchronization interrupted mission start."));
+        _notifyReadiness();
     }));
-    _vehicleConnections.append(connect(vehicle, &Vehicle::homePositionChanged, this, [this] {
-        // After the one-shot arming request, Home updates are recorded by the
-        // session. Continue observing actual takeoff; no further command is sent.
-        if (!_armCommandSent) _interruptMissionStart(tr("The Home point changed during mission start."));
-    }));
+    _vehicleConnections.append(connect(vehicle->healthAndArmingCheckReport(), &HealthAndArmingCheckReport::updated,
+                                      this, &FlightTaskService::_notifyReadiness));
+    _vehicleConnections.append(connect(vehicle, &Vehicle::armedChanged, this, &FlightTaskService::_notifyReadiness));
+    _vehicleConnections.append(connect(vehicle, &Vehicle::flyingChanged, this, &FlightTaskService::_notifyReadiness));
+    _vehicleConnections.append(connect(vehicle, &Vehicle::flightModeChanged, this, &FlightTaskService::_notifyReadiness));
     _vehicleConnections.append(connect(vehicle, &Vehicle::checkListStateChanged, this, &FlightTaskService::_refreshMissionExecution));
     _vehicleConnections.append(connect(vehicle->vehicleLinkManager(), &VehicleLinkManager::communicationLostChanged, this, [this](bool lost) {
-        if (lost) _interruptMissionStart(tr("Aircraft communication was lost during mission start."));
+        if (lost) {
+            _vehicleSessionId = QUuid::createUuid().toString(QUuid::WithoutBraces);
+            _interruptMissionStart(tr("Aircraft communication was lost during mission start."));
+        }
+        _notifyReadiness();
     }));
     _vehicleConnections.append(connect(vehicle->vehicleLinkManager(), &VehicleLinkManager::allLinksRemoved, this, [this] {
         _interruptMissionStart(tr("The aircraft disconnected during mission start."));
+        _vehicleSessionId = QUuid::createUuid().toString(QUuid::WithoutBraces);
+        _notifyReadiness();
+    }));
+    _vehicleConnections.append(connect(vehicle->vehicleLinkManager(), &VehicleLinkManager::primaryLinkChanged, this, [this] {
+        _vehicleSessionId = QUuid::createUuid().toString(QUuid::WithoutBraces);
+        _interruptMissionStart(tr("The aircraft link changed during mission start."));
+        _notifyReadiness();
     }));
     _vehicleConnections.append(connect(vehicle, &Vehicle::mavlinkMessageReceived, this, [this, vehicle](const mavlink_message_t &message) {
         if (!_missionStartInProgress() || vehicle != _missionVehicle || message.sysid != vehicle->id()
@@ -137,20 +142,65 @@ void FlightTaskService::_activeVehicleChanged(Vehicle *vehicle)
         _activeVehicleChanged(nullptr);
     }));
 
-    if (vehicle->isInitialConnectComplete()) _scheduleAutomaticCheck();
 }
 
-void FlightTaskService::_scheduleAutomaticCheck()
+void FlightTaskService::_notifyReadiness()
 {
-    if (!_activeVehicle || !_activeVehicle->px4Firmware()) return;
-    _automaticCheckTimer.start();
+    emit missionReadinessChanged();
+    _refreshMissionExecution();
 }
 
-void FlightTaskService::_runAutomaticCheck()
+QStringList FlightTaskService::_nativePermissionProblems() const
 {
-    if (!_activeVehicle || !_activeVehicle->px4Firmware() || !_activeVehicle->isInitialConnectComplete()
-        || _missionStartInProgress() || _preflight.busy() || !_preflight.canCheck()) return;
-    _preflight.startCheck();
+    if (!_activeVehicle) return {tr("Connect a PX4 aircraft to read its mission-start permission.")};
+    const auto *report = _activeVehicle->healthAndArmingCheckReport();
+    if (!report->valid() || !report->missionCheckAvailable()) {
+        return {tr("Waiting for the flight controller's health report and mission-start permission.")};
+    }
+    if (report->canStartMission()) return {};
+    QStringList reasons{tr("The flight controller does not currently permit mission start. Check QGC's vehicle status.")};
+    const QJsonArray problems = AIDiagnosticContextBuilder::buildHealthAndArmingCheckReport(_activeVehicle)
+        .value(QStringLiteral("problemsForCurrentMode")).toArray();
+    for (const QJsonValue &problem : problems) {
+        const QString message = problem.toObject().value(QStringLiteral("message")).toString();
+        if (!message.isEmpty()) reasons.append(message);
+    }
+    return reasons;
+}
+
+QVariantMap FlightTaskService::missionReadiness() const
+{
+    QStringList reasons;
+    const QJsonObject snapshot = AIDiagnosticContextBuilder::buildPreflightSnapshot(_activeVehicle);
+    if (!_activeVehicle) {
+        reasons.append(tr("Connect a PX4 aircraft to read its mission-start permission."));
+    } else {
+        if (!_activeVehicle->px4Firmware()) reasons.append(tr("AI mission execution currently supports PX4 aircraft only."));
+        const auto link = _activeVehicle->vehicleLinkManager()->primaryLink().lock();
+        if (!link || !link->isConnected() || _activeVehicle->vehicleLinkManager()->communicationLost()) {
+            reasons.append(tr("Aircraft communication is unavailable."));
+        }
+        if (_activeVehicle->armed() || _activeVehicle->flying()) {
+            reasons.append(tr("A new mission requires a disarmed aircraft on the ground."));
+        }
+        if (!snapshot.value(QStringLiteral("mission")).toObject().value(QStringLiteral("available")).toBool()) {
+            reasons.append(tr("Upload a mission and wait for synchronization with the aircraft to finish."));
+        }
+        reasons.append(_nativePermissionProblems());
+    }
+    const bool ready = reasons.isEmpty();
+    return {
+        {QStringLiteral("state"), ready ? QStringLiteral("ready") : QStringLiteral("blocked")},
+        {QStringLiteral("statusText"), ready ? tr("The flight controller permits mission start. Review and confirm the route.")
+                                            : tr("Mission start is unavailable. Check the flight-controller status and uploaded route.")},
+        {QStringLiteral("canConfirm"), ready}, {QStringLiteral("reasons"), reasons},
+        {QStringLiteral("source"), QStringLiteral("flight_controller")},
+        {QStringLiteral("healthAndArmingCheckReport"), snapshot.value(QStringLiteral("healthAndArmingCheckReport")).toObject().toVariantMap()},
+        {QStringLiteral("vehicleId"), _activeVehicle ? QVariant(_activeVehicle->id()) : QVariant()},
+        {QStringLiteral("vehicleSessionId"), _vehicleSessionId},
+        {QStringLiteral("missionSignature"), missionSignature(snapshot)},
+        {QStringLiteral("completePreflight"), false}
+    };
 }
 
 QVariantMap FlightTaskService::prepareMissionExecution(Vehicle *expectedVehicle)
@@ -165,20 +215,18 @@ QVariantMap FlightTaskService::prepareMissionExecution(Vehicle *expectedVehicle)
     if (_missionStartInProgress() || state == QStringLiteral("awaiting_confirmation")
         || (state == QStringLiteral("started") && _missionVehicle == expectedVehicle && (expectedVehicle->armed() || expectedVehicle->flying()))) return _missionExecution;
 
-    _automaticCheckTimer.stop();
     _missionVehicle = expectedVehicle;
     _armCommandSent = false;
-    _requestedReadiness = _preflight.missionReadiness();
+    _requestedReadiness = missionReadiness();
     _missionSnapshot = AIDiagnosticContextBuilder::buildPreflightSnapshot(expectedVehicle);
     const QDateTime now = QDateTime::currentDateTimeUtc();
     _missionExecution = {
         {QStringLiteral("requestId"), QUuid::createUuid().toString(QUuid::WithoutBraces)},
         {QStringLiteral("vehicleId"), expectedVehicle->id()},
-        {QStringLiteral("checkId"), _requestedReadiness.value(QStringLiteral("checkId"))},
+        {QStringLiteral("readinessSource"), QStringLiteral("flight_controller")},
         {QStringLiteral("missionSignature"), _requestedReadiness.value(QStringLiteral("missionSignature"))},
         {QStringLiteral("mission"), _missionSnapshot.value(QStringLiteral("mission")).toObject().toVariantMap()},
         {QStringLiteral("home"), _missionSnapshot.value(QStringLiteral("home")).toObject().toVariantMap()},
-        {QStringLiteral("profile"), _preflight.report().value(QStringLiteral("profile"))},
         {QStringLiteral("createdAtUtc"), now.toString(Qt::ISODateWithMs)},
         {QStringLiteral("expiresAtUtc"), now.addMSecs(_confirmationTimeoutMs).toString(Qt::ISODateWithMs)},
         {QStringLiteral("completePreflight"), false}
@@ -201,15 +249,15 @@ QStringList FlightTaskService::_confirmationProblems() const
         != _missionExecution.value(QStringLiteral("requestId"))) {
         reasons.append(tr("Finish or archive the existing flight observation before confirming another mission."));
     }
-    const QVariantMap live = _preflight.missionReadiness();
+    const QVariantMap live = missionReadiness();
     if (!_missionVehicle || _missionVehicle != _activeVehicle) reasons.append(tr("The active aircraft changed or disconnected."));
     if (!live.value(QStringLiteral("canConfirm")).toBool()) {
         reasons.append(live.value(QStringLiteral("statusText")).toString());
         reasons.append(live.value(QStringLiteral("reasons")).toStringList());
     }
-    for (const QString &key : {QStringLiteral("checkId"), QStringLiteral("vehicleSessionId"), QStringLiteral("missionSignature")}) {
+    for (const QString &key : {QStringLiteral("vehicleSessionId"), QStringLiteral("missionSignature")}) {
         if (live.value(key).toString().isEmpty() || live.value(key) != _requestedReadiness.value(key)) {
-            reasons.append(tr("The aircraft, route, or preflight check changed. Request a new confirmation."));
+            reasons.append(tr("The aircraft connection or route changed. Request a new confirmation."));
             break;
         }
     }
@@ -309,20 +357,22 @@ void FlightTaskService::confirmMissionExecution(const QString &requestId)
     _missionExecution.insert(QStringLiteral("confirmedAtUtc"), QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs));
     // Session notifications can synchronously re-enter the confirmation handler.
     _missionExecution.insert(QStringLiteral("state"), QStringLiteral("setting_mode"));
-    const QString flightId = _sessions.beginSession(_missionVehicle, _missionExecution, _requestedReadiness,
-                                                   _preflight.report(), _missionSnapshot);
+    // Record the native permission at confirmation time, without manufacturing a
+    // six-item preflight report. Existing saved reports remain readable.
+    const QVariantMap confirmedReadiness = missionReadiness();
+    const QString flightId = _sessions.beginSession(_missionVehicle, _missionExecution, confirmedReadiness,
+                                                   {}, _missionSnapshot);
     if (flightId.isEmpty()) {
         _setMissionState(QStringLiteral("failed"), tr("A flight session could not be created. No flight command was sent."));
         return;
     }
     _missionExecution.insert(QStringLiteral("flightId"), flightId);
     _setMissionState(QStringLiteral("setting_mode"), tr("Requesting mission mode; waiting for flight-controller telemetry."));
-    _preflight._invalidate(tr("Mission start was requested. Run a new check before another attempt."));
     if (!_missionStartInProgress() || !_missionVehicle) return;
     _missionVehicle->setFlightMode(_missionVehicle->missionFlightMode());
 }
 
-QStringList FlightTaskService::_startProblems(bool evaluatePreflight) const
+QStringList FlightTaskService::_startProblems(bool checkPermissions) const
 {
     QStringList reasons = _localControlProblems();
     if (!_missionVehicle || _missionVehicle != _activeVehicle) {
@@ -332,9 +382,8 @@ QStringList FlightTaskService::_startProblems(bool evaluatePreflight) const
     if (!link || !link->isConnected() || _missionVehicle->vehicleLinkManager()->communicationLost()) {
         reasons.append(tr("Aircraft communication was lost during mission start."));
     }
-    if (_preflight.busy() || _preflight._sessionId != _requestedReadiness.value(QStringLiteral("vehicleSessionId")).toString()
-        || _preflight._checkId != _requestedReadiness.value(QStringLiteral("checkId")).toString()) {
-        reasons.append(tr("The aircraft, route, or preflight check changed. Request a new confirmation."));
+    if (_vehicleSessionId != _requestedReadiness.value(QStringLiteral("vehicleSessionId")).toString()) {
+        reasons.append(tr("The aircraft connection or route changed. Request a new confirmation."));
     }
     const QJsonObject snapshot = AIDiagnosticContextBuilder::buildPreflightSnapshot(_missionVehicle);
     QJsonObject mission = snapshot.value(QStringLiteral("mission")).toObject();
@@ -349,26 +398,7 @@ QStringList FlightTaskService::_startProblems(bool evaluatePreflight) const
     if (mission != requestedMission) {
         reasons.append(tr("The mission route or current item changed during mission start."));
     }
-    const auto homeCoordinate = [](const QJsonObject &value) {
-        return value.value(QStringLiteral("home")).toObject().value(QStringLiteral("coordinate")).toObject().value(QStringLiteral("rawValue"));
-    };
-    if (!_armCommandSent && homeCoordinate(snapshot) != homeCoordinate(_missionSnapshot)) {
-        reasons.append(tr("The Home point changed during mission start."));
-    }
-    if (evaluatePreflight) {
-        // Expected mode changes expire the saved report. Before arming, independently
-        // evaluate all live rules using the current profile and original route binding.
-        const QJsonObject live = PreflightCheckEngine::evaluate(snapshot, _preflight._profile);
-        if (live.value(QStringLiteral("profile")).toObject().toVariantMap() != _missionExecution.value(QStringLiteral("profile")).toMap()) {
-            reasons.append(tr("The preflight profile changed during mission start."));
-        }
-        if (live.value(QStringLiteral("summary")).toObject().value(QStringLiteral("status")).toString() != QStringLiteral("passed")) {
-            for (const QJsonValue &value : live.value(QStringLiteral("items")).toArray()) {
-                const QJsonObject check = value.toObject();
-                if (check.value(QStringLiteral("status")).toString() != QStringLiteral("passed")) reasons.append(check.value(QStringLiteral("reason")).toString());
-            }
-        }
-    }
+    if (checkPermissions) reasons.append(_nativePermissionProblems());
     reasons.removeDuplicates();
     return reasons;
 }
@@ -400,6 +430,10 @@ void FlightTaskService::_advanceMissionStart()
             } else if (_heartbeatAge.isValid() && _heartbeatAge.elapsed() < 2000 && _heartbeatMissionMode) {
                 if (_heartbeatArmed || _missionVehicle->armed() || _missionVehicle->flying()) {
                     _interruptMissionStart(tr("The aircraft was already armed by another action."));
+                    return;
+                }
+                if (!_missionVehicle->healthAndArmingCheckReport()->canArm()) {
+                    _interruptMissionStart(tr("The flight controller does not permit arming in mission mode."));
                     return;
                 }
                 _armCommandSent = true;

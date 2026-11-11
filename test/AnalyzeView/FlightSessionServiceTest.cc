@@ -46,10 +46,6 @@ bool FlightSessionServiceTest::_prepareReady(FlightTaskService &service, bool wi
     if (!_vehicle || !_mockLink) return false;
     _mockLink->setBattery2VoltageAvailable(true);
     if (!provideMissionRoute(_vehicle, withSpeedSetting)) return false;
-    // An upload can start asynchronous automatic collection. These cases test
-    // explicit checks, so finish setup before collecting a fresh report.
-    service._automaticCheckTimer.stop();
-    service.preflight()->cancel();
     mavlink_message_t message{};
     mavlink_mission_current_t current{};
     current.seq = 0;
@@ -64,7 +60,6 @@ bool FlightSessionServiceTest::_prepareReady(FlightTaskService &service, bool wi
         static_cast<int>((8.5455 + offset) * 1e7), static_cast<int>(488.056 * 1000))) return false;
     _vehicle->healthAndArmingCheckReport()->setModeGroups(1, 2);
     _vehicle->healthAndArmingCheckReport()->update(MAV_COMP_ID_AUTOPILOT1, permissionResults(true), 0);
-    service.preflight()->startCheck();
     _mockLink->clearReceivedMavCommandCounts();
     return service.canConfirmMission();
 }
@@ -75,7 +70,6 @@ void FlightSessionServiceTest::_flightSessionBinding()
     FlightTaskService service;
     QVERIFY(_prepareReady(service));
     const QVariantMap request = service.prepareMissionExecution(_vehicle);
-    const QVariantMap preflight = service.preflight()->report();
     QVERIFY(service.sessions()->currentSession().isEmpty());
     bool boundBeforeCommands = false;
     connect(&service, &FlightTaskService::missionExecutionChanged, this, [&] {
@@ -94,10 +88,14 @@ void FlightSessionServiceTest::_flightSessionBinding()
     QVERIFY(!session.value("flightId").toString().isEmpty());
     QCOMPARE(service.missionExecution().value("flightId"), session.value("flightId"));
     QCOMPARE(session.value("requestId"), request.value("requestId"));
-    QCOMPARE(session.value("checkId"), request.value("checkId"));
+    QVERIFY(session.value("checkId").toString().isEmpty());
     QVERIFY(!session.value("vehicleSessionId").toString().isEmpty());
     QCOMPARE(session.value("mission"), request.value("mission"));
-    QCOMPARE(session.value("preflightReport").toMap(), preflight);
+    QVERIFY(session.value("preflightReport").toMap().isEmpty());
+    const QVariantMap readiness = session.value("missionReadiness").toMap();
+    QCOMPARE(readiness.value("source").toString(), QStringLiteral("flight_controller"));
+    QVERIFY(readiness.value("canConfirm").toBool());
+    QVERIFY(readiness.value("healthAndArmingCheckReport").toMap().value("canStartMission").toBool());
     QCOMPARE(session.value("home"), request.value("home"));
     QCOMPARE(session.value("vehicleId").toInt(), _vehicle->id());
     QCOMPARE(session.value("routeContentHash").toString().size(), 64);

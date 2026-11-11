@@ -155,6 +155,7 @@ QString FlightSessionService::beginSession(Vehicle *vehicle, const QVariantMap &
         {QStringLiteral("mission"), snapshot.value(QStringLiteral("mission")).toObject().toVariantMap()},
         {QStringLiteral("home"), snapshot.value(QStringLiteral("home")).toObject().toVariantMap()},
         {QStringLiteral("preflightReport"), preflightReport}, {QStringLiteral("profile"), request.value(QStringLiteral("profile"))},
+        {QStringLiteral("missionReadiness"), readiness},
         {QStringLiteral("createdAtUtc"), now}, {QStringLiteral("confirmedAtUtc"), request.value(QStringLiteral("confirmedAtUtc"), now)},
         {QStringLiteral("state"), QStringLiteral("awaiting_takeoff")},
         {QStringLiteral("startupState"), QStringLiteral("setting_mode")},
