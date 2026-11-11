@@ -17,6 +17,7 @@
 #include "HealthAndArmingCheckReport.h"
 #include "MAVLinkProtocol.h"
 #include "MultiVehicleManager.h"
+#include "MissionPlanSummary.h"
 #include "ParameterManager.h"
 #include "PX4DiagnosticEvidence.h"
 #include "QGCMAVLink.h"
@@ -1019,6 +1020,19 @@ QJsonArray AIDiagnosticController::_buildToolDefinitions() const
         QJsonObject{
             { QStringLiteral("type"), QStringLiteral("function") },
             { QStringLiteral("function"), QJsonObject{
+                { QStringLiteral("name"), QStringLiteral("get_mission_plan") },
+                { QStringLiteral("description"), QStringLiteral(
+                    "Read the synchronized vehicle_uploaded mission, never the unsaved PlanView draft. "
+                    "Returns a content revision, actual items, altitude references, explicit speed commands, "
+                    "end action, item descriptions and unknowns. No vehicle commands are sent. "
+                    "Unavailable or unsynchronized cached items are not an executable plan. "
+                    "Return height/landing settings and duration are unknown unless independently read.") },
+                { QStringLiteral("parameters"), emptyParameters }
+            } }
+        },
+        QJsonObject{
+            { QStringLiteral("type"), QStringLiteral("function") },
+            { QStringLiteral("function"), QJsonObject{
                 { QStringLiteral("name"), QStringLiteral("get_mission_readiness") },
                 { QStringLiteral("description"), QStringLiteral("Read the flight controller's native health and mission-start permission, uploaded-route state, connection/route binding, and mission request state. Does not run custom preflight checks or send vehicle commands. Unknown native permission is unavailable, never permission to fly. canConfirm permits route confirmation only; execution still requires a separate human UI click. A started state is a historical start observation, not continuous flight monitoring.") },
                 { QStringLiteral("parameters"), emptyParameters }
@@ -1406,6 +1420,7 @@ bool AIDiagnosticController::_buildAIToolCommand(const QJsonObject &toolCall, Pe
         toolName == QStringLiteral("get_parameter") ||
         toolName == QStringLiteral("search_parameters") ||
         toolName == QStringLiteral("get_health_report") ||
+        toolName == QStringLiteral("get_mission_plan") ||
         toolName == QStringLiteral("get_mission_readiness") ||
         toolName == QStringLiteral("prepare_mission_execution") ||
         toolName == QStringLiteral("get_link_status")) {
@@ -1582,6 +1597,19 @@ QJsonObject AIDiagnosticController::_executeImmediateToolCommand(const PendingCo
     }
     if (vehicle->firmwareType() != MAV_AUTOPILOT_PX4) {
         return _toolResultObject(toolCommand.toolCallId, toolCommand.toolName, toolCommand.arguments, QStringLiteral("unsupported"), tr("The AI vehicle information tools currently support PX4 vehicles only."));
+    }
+
+    if (toolCommand.toolName == QStringLiteral("get_mission_plan"))
+    {
+        const QJsonObject mission = AIDiagnosticContextBuilder::buildPreflightSnapshot(vehicle)
+            .value(QStringLiteral("mission")).toObject();
+        const QJsonObject plan = MissionPlanSummary::build(mission);
+        const QString status = vehicle->vehicleLinkManager()->communicationLost() ? QStringLiteral("stale")
+            : plan.value("available").toBool() ? QStringLiteral("ok") : QStringLiteral("unavailable");
+        QJsonObject result = _toolResultObject(toolCommand.toolCallId, toolCommand.toolName,
+            toolCommand.arguments, status, tr("Uploaded mission facts; this read does not authorize flight."));
+        result.insert(QStringLiteral("data"), plan);
+        return result;
     }
 
     if (toolCommand.toolName == QStringLiteral("get_mission_readiness") || toolCommand.toolName == QStringLiteral("prepare_mission_execution")) {

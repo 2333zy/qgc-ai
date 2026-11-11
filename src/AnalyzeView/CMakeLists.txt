@@ -23,6 +23,8 @@ target_sources(${CMAKE_PROJECT_NAME}
         PreflightCheckController.h
         FlightTaskService.cc
         FlightTaskService.h
+        MissionPlanSummary.cc
+        MissionPlanSummary.h
         FlightSessionService.cc
         FlightSessionService.h
         FlightTelemetryRecorder.cc

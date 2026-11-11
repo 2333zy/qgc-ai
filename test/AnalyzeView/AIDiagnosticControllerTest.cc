@@ -830,7 +830,7 @@ void AIDiagnosticControllerTest::_automaticQueriesKeepToolLoop_test()
     controller._finishToolExecution();
     QTRY_COMPARE_WITH_TIMEOUT(answers.count(), 1, 5000);
     QCOMPARE(endpoint.requests.size(), 2);
-    QCOMPARE(endpoint.requests.first().value(QStringLiteral("tools")).toArray().size(), 12);
+    QCOMPARE(endpoint.requests.first().value(QStringLiteral("tools")).toArray().size(), 13);
     QCOMPARE(endpoint.requests.first().value(QStringLiteral("tool_choice")).toString(), QStringLiteral("auto"));
 }
 
