@@ -1139,8 +1139,18 @@ void AIDiagnosticControllerTest::_modelCanPrepareAdditionalMissionExpression()
     qgcApp()->flightTaskService()->cancelMissionExecution(execution.value("requestId").toString());
 }
 
+void AIDiagnosticControllerTest::_readOnlyMissionQuestionCannotPrepare_data()
+{
+    QTest::addColumn<QString>("question");
+    QTest::newRow("describe") << QStringLiteral("请描述当前航线");
+    QTest::newRow("look") << QStringLiteral("帮我看一下当前航线");
+    QTest::newRow("inspect") << QStringLiteral("请检查当前任务有没有异常");
+    QTest::newRow("describe-english") << QStringLiteral("Please describe the uploaded route");
+}
+
 void AIDiagnosticControllerTest::_readOnlyMissionQuestionCannotPrepare()
 {
+    QFETCH(QString, question);
     LocalAIEndpoint endpoint(
         {completion(QJsonObject{{"tool_calls", QJsonArray{toolCall("prepare_mission_execution"),
                                                           toolCall("get_mission_plan", {}, "read")}}}),
@@ -1151,7 +1161,7 @@ void AIDiagnosticControllerTest::_readOnlyMissionQuestionCannotPrepare()
     AIDiagnosticController controller;
     const QVariantMap before = qgcApp()->flightTaskService()->missionExecution();
     QSignalSpy answers(&controller, &AIDiagnosticController::answerReady);
-    controller.ask(QStringLiteral("请描述当前航线"));
+    controller.ask(question);
     QTRY_COMPARE_WITH_TIMEOUT(answers.count(), 1, 5000);
     QCOMPARE(qgcApp()->flightTaskService()->missionExecution(), before);
     const QJsonArray messages = endpoint.requests.last().value("messages").toArray();

@@ -255,7 +255,9 @@ bool AIDiagnosticController::_missionProposalAllowed(const QString &question) co
     static const QRegularExpression EXCLUDED(
         QStringLiteral("[\\r\\n\"'`“”‘’？?]|不要|别|不想|不需要|暂不|先不|不用|无需|不执行|不启动|不飞|取消|停止|"
                        "如果|假如|日志[:：]|示例|举例|教程|这个功能|这个命令|"
-                       "^(?:请|请帮我|帮我)?(?:怎么|如何|为什么|能否|是否|解释|介绍|描述|说明|查看|读取|分析)|"
+                       "^(?:请|请帮我|帮我)?(?:怎么|如何|为什么|能否|是否|解释|介绍|描述|说明|查看|读取|分析|"
+                       "检查|诊断|看看|看一下|总结|列出|告诉我)|"
+                       "^(?:please\\s+)?(?:describe|show|list|read|review|check|analy[sz]e|summari[sz]e|tell me)\\b|"
                        "\\b(?:don't|do not|never|cancel|stop|if|unless|how|explain)\\b"),
         QRegularExpression::CaseInsensitiveOption);
     static const QRegularExpression SUBJECT(

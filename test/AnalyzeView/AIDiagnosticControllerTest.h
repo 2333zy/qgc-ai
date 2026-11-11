@@ -35,6 +35,7 @@ private slots:
     void _missionRequestUsesModel_data();
     void _missionRequestUsesModel();
     void _modelCanPrepareAdditionalMissionExpression();
+    void _readOnlyMissionQuestionCannotPrepare_data();
     void _readOnlyMissionQuestionCannotPrepare();
     void _missionModelFailureKeepsFacts();
     void _missionPlanBindingSurvivesRouteChange();
