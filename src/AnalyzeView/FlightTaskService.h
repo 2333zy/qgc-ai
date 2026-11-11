@@ -1,3 +1,10 @@
+/**
+ * @file FlightTaskService.h
+ * @brief Application-owned mission proposals and human-authorized flight startup.
+ * @author Codex
+ * @date 2026-11-11
+ * @ingroup AnalyzeView
+ */
 #pragma once
 
 #include <QtCore/QObject>
@@ -31,9 +38,21 @@ public:
     FlightSessionService *sessions() { return &_sessions; }
     FlightLogAnalysisService *logAnalysis() { return &_logAnalysis; }
 
-    // Creates a proposal only. Aircraft commands require a separate local UI confirmation.
+    /**
+     * @brief Bind uploaded mission facts to a proposal without sending flight commands.
+     * @param expectedVehicle Aircraft that must still be the active vehicle.
+     * @return Proposal state, route facts and native permission; repeated proposals keep their deadline.
+     */
     QVariantMap prepareMissionExecution(Vehicle *expectedVehicle);
+    /**
+     * @brief Cancel an awaiting proposal without affecting commands already sent.
+     * @param requestId Exact identifier of the current awaiting proposal.
+     */
     Q_INVOKABLE void cancelMissionExecution(const QString &requestId);
+    /**
+     * @brief Consume a human button authorization and revalidate before requesting mission startup.
+     * @param requestId Exact identifier of the current awaiting proposal; never supplied by a model tool.
+     */
     Q_INVOKABLE void confirmMissionExecution(const QString &requestId);
 
 signals:
@@ -68,7 +87,9 @@ private:
     QVariantMap _missionExecution;
     QVariantMap _requestedReadiness;
     QJsonObject _missionSnapshot;
-    int _confirmationTimeoutMs = 30000;
+    // Allow time for the model's route explanation and human review; repeated proposals never renew it.
+    static constexpr int DEFAULT_CONFIRMATION_TIMEOUT_MS = 120000;
+    int _confirmationTimeoutMs = DEFAULT_CONFIRMATION_TIMEOUT_MS;
     QElapsedTimer _stepAge;
     QElapsedTimer _heartbeatAge;
     QElapsedTimer _flightStateAge;

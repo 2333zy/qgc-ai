@@ -1,3 +1,10 @@
+/**
+ * @file AIMissionPanel.qml
+ * @brief Uploaded mission facts and the human's single takeoff authorization.
+ * @author Codex
+ * @date 2026-11-11
+ * @ingroup AnalyzeView
+ */
 import QtQuick
 import QtQuick.Layouts
 
@@ -10,10 +17,9 @@ Rectangle {
     id: root
     property var taskService: QGroundControl.flightTaskService
     readonly property var execution: taskService.missionExecution
+    readonly property var missionPlan: execution.missionPlan || {}
     readonly property bool awaitingConfirmation: execution.state === "awaiting_confirmation"
-    property bool reviewed: false
     property bool detailsExpanded: false
-    property string reviewedRequestId: ""
 
     visible: !!execution.requestId
     implicitHeight: content.implicitHeight + ScreenTools.defaultFontPixelHeight
@@ -22,39 +28,7 @@ Rectangle {
     border.width: 1
     radius: 3
 
-    onExecutionChanged: {
-        if (execution.requestId !== reviewedRequestId || !awaitingConfirmation) {
-            reviewed = false
-            reviewedRequestId = execution.requestId || ""
-        }
-    }
-    Component.onCompleted: reviewedRequestId = execution.requestId || ""
-
-    Connections {
-        target: root.taskService
-        function onMissionExecutionChanged() {
-            root.reviewed = false
-            root.reviewedRequestId = root.execution.requestId || ""
-        }
-    }
-
     QGCPalette { id: panelPalette }
-
-    function actionName(command) {
-        if (command === 22) return qsTr("Takeoff")
-        if (command === 16) return qsTr("Waypoint")
-        if (command === 20) return qsTr("Return to launch")
-        if (command === 21) return qsTr("Land")
-        if (command === 178) return qsTr("Change speed")
-        return qsTr("Mission action %1").arg(command)
-    }
-
-    function altitudeReference(frame) {
-        if (frame === 3 || frame === 6) return qsTr("above Home")
-        if (frame === 0 || frame === 5) return qsTr("AMSL")
-        if (frame === 10 || frame === 11) return qsTr("above terrain")
-        return qsTr("reference frame %1").arg(frame)
-    }
 
     ColumnLayout {
         id: content
@@ -88,6 +62,31 @@ Rectangle {
             wrapMode: Text.WrapAnywhere
         }
 
+        QGCLabel {
+            Layout.fillWidth: true
+            text: qsTr("Source: synchronized aircraft mission")
+            font.bold: true
+            wrapMode: Text.WordWrap
+        }
+
+        QGCLabel {
+            objectName: "missionPlanSummary"
+            Layout.fillWidth: true
+            text: root.missionPlan.summaryText || ""
+            textFormat: Text.PlainText
+            wrapMode: Text.WrapAnywhere
+        }
+
+        QGCLabel {
+            objectName: "missionPlanUnknowns"
+            Layout.fillWidth: true
+            visible: text.length > 0
+            text: (root.missionPlan.unknowns || []).join("\n")
+            textFormat: Text.PlainText
+            wrapMode: Text.WrapAnywhere
+            font.pointSize: ScreenTools.smallFontPointSize
+        }
+
         Repeater {
             model: root.execution.reasons || []
             delegate: QGCLabel {
@@ -111,26 +110,21 @@ Rectangle {
 
             QGCLabel {
                 Layout.fillWidth: true
-                text: qsTr("Confirmation: %1\nExpires: %2").arg(root.execution.requestId || "—").arg(root.execution.expiresAtUtc || "—")
+                text: qsTr("Confirmation: %1\nExpires: %2")
+                    .arg(root.execution.requestId || "—").arg(root.execution.expiresAtUtc || "—")
                 textFormat: Text.PlainText
                 wrapMode: Text.WrapAnywhere
                 font.pointSize: ScreenTools.smallFontPointSize
             }
 
             Repeater {
-                model: root.execution.mission ? root.execution.mission.items : []
+                model: root.missionPlan.steps || []
                 delegate: QGCLabel {
                     required property var modelData
                     Layout.fillWidth: true
-                    text: {
-                        const coordinate = modelData.coordinate || {}
-                        const title = qsTr("Item %1: %2").arg(modelData.sequenceNumber).arg(root.actionName(modelData.command))
-                        if (modelData.command === 20) return title
-                        if (modelData.command === 178) return title + "\n" + qsTr("Speed %1 m/s").arg(modelData.parameters[1])
-                        return title + "\n" + qsTr("%1, %2 | altitude %3 m (%4)")
-                            .arg(coordinate.latitude).arg(coordinate.longitude).arg(coordinate.altitude)
-                            .arg(root.altitudeReference(modelData.frame))
-                    }
+                    text: qsTr("Item %1 | command %2 | frame %3\nParameters: %4")
+                        .arg(modelData.sequenceNumber).arg(modelData.command).arg(modelData.frame)
+                        .arg(JSON.stringify(modelData.parameters || []))
                     textFormat: Text.PlainText
                     wrapMode: Text.WrapAnywhere
                     font.pointSize: ScreenTools.smallFontPointSize
@@ -141,26 +135,11 @@ Rectangle {
         QGCLabel {
             Layout.fillWidth: true
             visible: root.awaitingConfirmation
-            text: qsTr("Execution uses the flight controller's mission-start permission. Review the route and flight area before proceeding; clicking Execute mission requests mission mode and arming and may start takeoff.")
+            text: qsTr("Review the route, then click Take off to request mission mode and normal arming. "
+                + "QGC checks the current flight-controller permission when you click.")
             textFormat: Text.PlainText
             wrapMode: Text.WordWrap
             color: panelPalette.warningText
-        }
-
-        RowLayout {
-            Layout.fillWidth: true
-            visible: root.awaitingConfirmation
-
-            QGCCheckBox {
-                objectName: "missionReviewCheckBox"
-                checked: root.reviewed
-                onClicked: root.reviewed = checked
-            }
-            QGCLabel {
-                Layout.fillWidth: true
-                text: qsTr("I have confirmed the route and flight area.")
-                wrapMode: Text.WordWrap
-            }
         }
 
         Flow {
@@ -176,9 +155,9 @@ Rectangle {
             }
             QGCButton {
                 objectName: "confirmMissionExecutionButton"
-                text: qsTr("Execute mission")
-                enabled: root.awaitingConfirmation && root.reviewed && root.reviewedRequestId === root.execution.requestId
-                onClicked: root.taskService.confirmMissionExecution(root.reviewedRequestId)
+                text: qsTr("Take off")
+                enabled: root.awaitingConfirmation && !!root.execution.requestId
+                onClicked: root.taskService.confirmMissionExecution(root.execution.requestId)
             }
         }
 
@@ -186,7 +165,8 @@ Rectangle {
             Layout.fillWidth: true
             visible: root.execution.state === "setting_mode" || root.execution.state === "arming"
                 || root.execution.state === "waiting_takeoff" || root.execution.state === "unverified"
-            text: qsTr("Use QGC flight controls to take over or stop the flight. Closing this page does not cancel commands already sent.")
+            text: qsTr("Use QGC flight controls to take over or stop the flight. "
+                + "Closing this page does not cancel commands already sent.")
             textFormat: Text.PlainText
             wrapMode: Text.WordWrap
         }
@@ -194,7 +174,8 @@ Rectangle {
         QGCLabel {
             Layout.fillWidth: true
             visible: root.execution.state === "started"
-            text: qsTr("Start confirmed at %1. Subsequent flight states are shown in Current flight.").arg(root.execution.startedAtUtc || "—")
+            text: qsTr("Start confirmed at %1. Subsequent flight states are shown in Current flight.")
+                .arg(root.execution.startedAtUtc || "—")
             textFormat: Text.PlainText
             wrapMode: Text.WrapAnywhere
         }

@@ -45,8 +45,10 @@ void MissionPlanSummaryTest::uploadedFacts()
     QVERIFY(result.value("hasExplicitSpeed").toBool());
     QVERIFY(result.value("estimatedDurationS").isNull());
     QVERIFY(!result.value("unknowns").toArray().isEmpty());
-    QVERIFY(result.value("summaryText").toString().contains(QStringLiteral("5 m/s")));
-    QVERIFY(result.value("summaryText").toString().contains(QStringLiteral("30 m")));
+    const QString summary = result.value("summaryText").toString();
+    QVERIFY(summary.contains(
+        QCoreApplication::translate("MissionPlanSummary", "Set target ground speed to %1 m/s").arg(5)));
+    QVERIFY(summary.contains(QCoreApplication::translate("MissionPlanSummary", "%1 m relative to Home").arg(30)));
 
     const QJsonObject landing =
         MissionPlanSummary::build(mission({missionItem(0, MAV_CMD_NAV_TAKEOFF), missionItem(1, MAV_CMD_NAV_LAND)}));
@@ -73,10 +75,10 @@ void MissionPlanSummaryTest::altitudeFrames_data()
 {
     QTest::addColumn<int>("frame");
     QTest::addColumn<QString>("reference");
-    QTest::newRow("relative") << int(MAV_FRAME_GLOBAL_RELATIVE_ALT) << QStringLiteral("relative to Home");
-    QTest::newRow("relative-int") << int(MAV_FRAME_GLOBAL_RELATIVE_ALT_INT) << QStringLiteral("relative to Home");
-    QTest::newRow("absolute") << int(MAV_FRAME_GLOBAL) << QStringLiteral("AMSL");
-    QTest::newRow("terrain") << int(MAV_FRAME_GLOBAL_TERRAIN_ALT) << QStringLiteral("above terrain");
+    QTest::newRow("relative") << int(MAV_FRAME_GLOBAL_RELATIVE_ALT) << QStringLiteral("%1 m relative to Home");
+    QTest::newRow("relative-int") << int(MAV_FRAME_GLOBAL_RELATIVE_ALT_INT) << QStringLiteral("%1 m relative to Home");
+    QTest::newRow("absolute") << int(MAV_FRAME_GLOBAL) << QStringLiteral("%1 m AMSL");
+    QTest::newRow("terrain") << int(MAV_FRAME_GLOBAL_TERRAIN_ALT) << QStringLiteral("%1 m above terrain");
 }
 
 void MissionPlanSummaryTest::altitudeFrames()
@@ -84,7 +86,9 @@ void MissionPlanSummaryTest::altitudeFrames()
     QFETCH(int, frame);
     QFETCH(QString, reference);
     const QJsonObject result = MissionPlanSummary::build(mission({missionItem(0, MAV_CMD_NAV_TAKEOFF, frame)}));
-    QVERIFY(result.value("summaryText").toString().contains(reference));
+    const QByteArray source = reference.toUtf8();
+    const QString expected = QCoreApplication::translate("MissionPlanSummary", source.constData()).arg(30);
+    QVERIFY(result.value("summaryText").toString().contains(expected));
 }
 
 void MissionPlanSummaryTest::invalidAndUnknownActions()

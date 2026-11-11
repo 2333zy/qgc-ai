@@ -7,6 +7,13 @@
  *
  ****************************************************************************/
 
+/**
+ * @file AIAssistantView.qml
+ * @brief Retained AI conversation and application-owned flight task panels.
+ * @author Codex (M1 updates)
+ * @date 2026-11-11
+ * @ingroup AnalyzeView
+ */
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
@@ -21,10 +28,6 @@ Item {
     id: root
     property bool compactMode: false
     property bool tasksExpanded: true
-
-    onVisibleChanged: {
-        if (!visible && missionPanel) missionPanel.reviewed = false
-    }
 
     QGCPalette {
         id: qgcPal
@@ -217,7 +220,8 @@ Item {
         QGCLabel {
             Layout.fillWidth: true
             visible:          !aiController.configured
-            text:             qsTranslate("AIDiagnosticPage", "Send 执行飞行航线 to prepare a local mission confirmation. Configure an AI endpoint and model for diagnostic questions.")
+            text: qsTranslate("AIDiagnosticPage", "Say 我要飞当前这条航线 to view local route facts and a Take off button. "
+                + "Configure an AI endpoint and model for natural-language explanations and diagnosis.")
             color:            qgcPal.warningText
             wrapMode:         Text.WordWrap
         }

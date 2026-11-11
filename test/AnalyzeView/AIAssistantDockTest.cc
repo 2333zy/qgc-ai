@@ -1,3 +1,10 @@
+/**
+ * @file AIAssistantDockTest.cc
+ * @brief Verify the retained AI side panel across resizing, collapse and flight/plan views.
+ * @author Codex
+ * @date 2026-11-11
+ * @ingroup AnalyzeViewTest
+ */
 #include "AIAssistantDockTest.h"
 
 #include "AIDiagnosticController.h"
@@ -98,14 +105,15 @@ void AIAssistantDockTest::_resizeAndRetainConversation()
     QVERIFY(dock->findChild<QObject*>(QStringLiteral("missionReadinessStatus")));
     QVERIFY(!dock->findChild<QObject*>(QStringLiteral("runLocalPreflightButton")));
     QVERIFY(!dock->findChild<QObject*>(QStringLiteral("preflightCheckItem")));
-    missionPanel->setProperty("reviewed", true);
+    QVERIFY(!missionPanel->findChild<QObject *>(QStringLiteral("missionReviewCheckBox")));
+    const QVariantMap mission_execution = missionPanel->property("execution").toMap();
     QObject *close = dock->findChild<QObject*>(QStringLiteral("closeAIAssistantButton"));
     QVERIFY(close);
     QVERIFY(QMetaObject::invokeMethod(close, "clicked"));
     QCOMPARE(dock->width(), 0.0);
     QCOMPARE(workspace->width(), visual->width());
     QCOMPARE(dock->property("assistant").value<QObject*>(), assistant.data());
-    QVERIFY(!missionPanel->property("reviewed").toBool());
+    QCOMPARE(missionPanel->property("execution").toMap(), mission_execution);
     // A streamed answer can continue while the retained panel is collapsed.
     emit controller->answerReady(QStringLiteral("隐藏期间收到的回复"));
     dock->setProperty("opened", true);

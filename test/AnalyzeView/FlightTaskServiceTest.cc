@@ -1,17 +1,15 @@
+/**
+ * @file FlightTaskServiceTest.cc
+ * @brief Exercise human-authorized mission startup against MockLink and the native QML card.
+ * @author Codex
+ * @date 2026-11-11
+ * @ingroup AnalyzeViewTest
+ */
 #include "FlightTaskServiceTest.h"
-
-#include "FlightTaskService.h"
-#include "PreflightTestHelpers.h"
-#include "VehicleLinkManager.h"
-#include "AIDiagnosticController.h"
-#include "QGCApplication.h"
-#include "QGCPalette.h"
-#include "AppSettings.h"
-#include "SettingsManager.h"
-#include <QtCore/QScopeGuard>
 
 #include <QtCore/QDir>
 #include <QtCore/QJsonDocument>
+#include <QtCore/QScopeGuard>
 #include <QtGui/QImage>
 #include <QtQml/QQmlComponent>
 #include <QtQml/QQmlEngine>
@@ -19,6 +17,16 @@
 #include <QtQuick/QQuickWindow>
 #include <QtTest/QTest>
 #include <limits>
+
+#include "AIAssistantSettings.h"
+#include "AIDiagnosticController.h"
+#include "AppSettings.h"
+#include "FlightTaskService.h"
+#include "PreflightTestHelpers.h"
+#include "QGCApplication.h"
+#include "QGCPalette.h"
+#include "SettingsManager.h"
+#include "VehicleLinkManager.h"
 
 using namespace PreflightTestHelpers;
 
@@ -528,6 +536,11 @@ void FlightTaskServiceTest::_missionStartInterruptedAfterArming()
 
 void FlightTaskServiceTest::_missionChatPreparesCardOnly()
 {
+    // Explicitly select the local fallback so this test never depends on a developer's model settings.
+    Fact *model = SettingsManager::instance()->aiAssistantSettings()->modelName();
+    const QVariant previous_model = model->rawValue();
+    const auto restore_model = qScopeGuard([&] { model->setRawValue(previous_model); });
+    model->setRawValue(QString());
     _connectMockLink();
     FlightTaskService *service = qgcApp()->flightTaskService();
     QVERIFY2(_prepareReady(*service), qPrintable(QJsonDocument(QJsonObject::fromVariantMap(service->missionReadiness())).toJson()));
@@ -567,14 +580,20 @@ void FlightTaskServiceTest::_missionPanelPersistenceAndLayout()
     QVERIFY(visual);
     QObject *confirm = panel->findChild<QObject*>(QStringLiteral("confirmMissionExecutionButton"));
     QVERIFY(confirm);
-    QVERIFY(!confirm->property("enabled").toBool());
-    panel->setProperty("reviewed", true);
     QVERIFY(confirm->property("enabled").toBool());
+    QVERIFY(!panel->findChild<QObject *>(QStringLiteral("missionReviewCheckBox")));
+    QObject *summary = panel->findChild<QObject *>(QStringLiteral("missionPlanSummary"));
+    QVERIFY(summary);
+    QCOMPARE(summary->property("text").toString(),
+             request.value("missionPlan").toMap().value("summaryText").toString());
+    QVERIFY(!summary->property("text").toString().isEmpty());
     {
         QScopedPointer<QObject> recreated(component.createWithInitialProperties(properties));
         QVERIFY(recreated);
-        QVERIFY(!recreated->property("reviewed").toBool());
         QCOMPARE(recreated->property("execution").toMap().value("requestId"), request.value("requestId"));
+        QObject *recreated_confirm = recreated->findChild<QObject *>(QStringLiteral("confirmMissionExecutionButton"));
+        QVERIFY(recreated_confirm);
+        QVERIFY(recreated_confirm->property("enabled").toBool());
     }
     QQuickWindow window;
     QGCPalette palette;
@@ -603,10 +622,54 @@ void FlightTaskServiceTest::_missionPanelPersistenceAndLayout()
     }
     service.cancelMissionExecution(request.value("requestId").toString());
     QVERIFY(!confirm->property("enabled").toBool());
-    QVERIFY(!panel->property("reviewed").toBool());
+    QCOMPARE(summary->property("text").toString(),
+             request.value("missionPlan").toMap().value("summaryText").toString());
     QCOMPARE(_mockLink->receivedMavCommandCount(MAV_CMD_COMPONENT_ARM_DISARM), 0);
     for (const QList<QVariant> &notification : warnings) {
         const auto errors = notification.first().value<QList<QQmlError>>();
         for (const QQmlError &error : errors) QVERIFY2(!error.url().fileName().startsWith(QStringLiteral("AIMissionPanel")), qPrintable(error.toString()));
     }
+}
+
+void FlightTaskServiceTest::_missionPanelSingleTakeoffClick()
+{
+    _connectMockLink();
+    FlightTaskService service;
+    QVERIFY(_prepareReady(service, true));
+    const QVariantMap request = service.prepareMissionExecution(_vehicle);
+    QCOMPARE(request.value("state").toString(), QStringLiteral("awaiting_confirmation"));
+    QQmlEngine engine;
+    engine.addImportPath(QStringLiteral("qrc:/qml"));
+    QQmlComponent component(&engine, QUrl(QStringLiteral("qrc:/qml/QGroundControl/AnalyzeView/AIMissionPanel.qml")));
+    QVERIFY2(component.isReady(), qPrintable(component.errorString()));
+    const QVariantMap properties{{QStringLiteral("taskService"), QVariant::fromValue<QObject *>(&service)}};
+    QScopedPointer<QObject> panel(component.createWithInitialProperties(properties));
+    QVERIFY2(panel, qPrintable(component.errorString()));
+    auto *visual = qobject_cast<QQuickItem *>(panel.data());
+    QVERIFY(visual);
+    auto *button = panel->findChild<QQuickItem *>(QStringLiteral("confirmMissionExecutionButton"));
+    QVERIFY(button);
+    QQuickWindow window;
+    visual->setParentItem(window.contentItem());
+    visual->setWidth(720);
+    window.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&window));
+    QTest::qWait(100);
+    visual->setHeight(visual->implicitHeight());
+    window.resize(720, qCeil(visual->implicitHeight()));
+    QTest::qWait(100);
+    QVERIFY(button->isVisible());
+    QVERIFY(button->isEnabled());
+    QCOMPARE(_mockLink->receivedMavCommandCount(MAV_CMD_COMPONENT_ARM_DISARM), 0);
+    const QPoint center = button->mapToScene(QPointF(button->width() / 2, button->height() / 2)).toPoint();
+    QTest::mouseClick(&window, Qt::LeftButton, Qt::NoModifier, center);
+    QTRY_COMPARE_WITH_TIMEOUT(service.missionExecution().value("state").toString(), QStringLiteral("waiting_takeoff"),
+                              5000);
+    QCOMPARE(_mockLink->receivedMavCommandCount(MAV_CMD_COMPONENT_ARM_DISARM), 1);
+    QVERIFY(!button->isEnabled());
+    // Even a second signal invocation cannot reuse the consumed authorization.
+    QVERIFY(QMetaObject::invokeMethod(button, "clicked"));
+    QTest::qWait(100);
+    QCOMPARE(_mockLink->receivedMavCommandCount(MAV_CMD_COMPONENT_ARM_DISARM), 1);
+    QCOMPARE(service.missionExecution().value("requestId"), request.value("requestId"));
 }

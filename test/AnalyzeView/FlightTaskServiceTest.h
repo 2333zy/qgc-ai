@@ -1,3 +1,10 @@
+/**
+ * @file FlightTaskServiceTest.h
+ * @brief Mission permission, proposal binding and native takeoff authorization regressions.
+ * @author Codex
+ * @date 2026-11-11
+ * @ingroup AnalyzeViewTest
+ */
 #pragma once
 
 #include "UnitTest.h"
@@ -33,6 +40,8 @@ private slots:
     void _missionStartInterruptedAfterArming();
     void _missionChatPreparesCardOnly();
     void _missionPanelPersistenceAndLayout();
-private:
+    void _missionPanelSingleTakeoffClick();
+
+   private:
     bool _prepareReady(FlightTaskService &service, bool withSpeedSetting = false);
 };

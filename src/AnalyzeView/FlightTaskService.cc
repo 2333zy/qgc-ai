@@ -1,3 +1,10 @@
+/**
+ * @file FlightTaskService.cc
+ * @brief Bind mission facts and native permission to a single human takeoff authorization.
+ * @author Codex
+ * @date 2026-11-11
+ * @ingroup AnalyzeView
+ */
 #include "FlightTaskService.h"
 
 #include "AIDiagnosticContextBuilder.h"
@@ -217,10 +224,16 @@ QVariantMap FlightTaskService::prepareMissionExecution(Vehicle *expectedVehicle)
     };
     _confirmationAge.start();
     const QStringList problems = _confirmationProblems();
-    if (!problems.isEmpty()) {
+    if (!problems.isEmpty())
+    {
         _setMissionState(QStringLiteral("blocked"), tr("Mission execution cannot be confirmed."), problems);
-    } else {
-        _setMissionState(QStringLiteral("awaiting_confirmation"), tr("Review the route and confirm within 30 seconds. No flight command has been sent."));
+    }
+    else
+    {
+        constexpr int MILLISECONDS_PER_SECOND = 1000;
+        _setMissionState(QStringLiteral("awaiting_confirmation"),
+                         tr("Review the route and click Take off within %1 seconds. No flight command has been sent.")
+                             .arg(_confirmationTimeoutMs / MILLISECONDS_PER_SECOND));
         _missionTimer.start();
     }
     return _missionExecution;

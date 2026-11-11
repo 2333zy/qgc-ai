@@ -124,6 +124,10 @@
       <source>Ask about PX4 status, or send 执行飞行航线…</source>
       <translation>询问 PX4 状态，或发送“执行飞行航线”…</translation>
     </message>
+    <message>
+      <source>Say 我要飞当前这条航线 to view local route facts and a Take off button. Configure an AI endpoint and model for natural-language explanations and diagnosis.</source>
+      <translation>输入“我要飞当前这条航线”可查看本地航线说明和起飞按钮。配置模型地址及模型名称后，可使用 AI 自然语言说明和诊断。</translation>
+    </message>
   </context>
   <context>
     <name>AIDiagnosticController</name>
@@ -525,6 +529,22 @@
     <message>
       <source>Local mission workflow state. Preparing a request sends no flight commands; execution requires a separate user confirmation.</source>
       <translation>本地航线流程状态。准备请求不会发送飞行命令，执行需要用户另行确认。</translation>
+    </message>
+    <message>
+      <source>AI explanation is unavailable; the following facts are generated locally from the uploaded route.</source>
+      <translation>AI 说明暂不可用，以下内容由本地程序根据已上传航线生成。</translation>
+    </message>
+    <message>
+      <source>This explanation refers to an expired or invalidated request. Request and review the route again before taking off.</source>
+      <translation>这份说明对应的请求已过期或失效。请重新请求并核对航线后再起飞。</translation>
+    </message>
+    <message>
+      <source>Uploaded mission facts; this read does not authorize flight.</source>
+      <translation>已读取飞机上传航线的事实；读取操作不授权起飞。</translation>
+    </message>
+    <message>
+      <source>A proposal requires a current request to fly a route; negated, quoted or hypothetical text cannot prepare one.</source>
+      <translation>只有当前明确要求飞行航线时才准备起飞卡；否定、引用或假设内容不能生成请求。</translation>
     </message>
   </context>
       <context>
@@ -19681,6 +19701,10 @@ ROTATION_NONE indicates component points in direction of flight.</source>
       <source>Finish or archive the existing flight observation before confirming another mission.</source>
       <translation>请先完成或归档当前飞行观测，再确认另一项航线任务。</translation>
     </message>
+    <message>
+      <source>Review the route and click Take off within %1 seconds. No flight command has been sent.</source>
+      <translation>请核对航线，并在 %1 秒内点击“起飞”。目前未发送飞行指令。</translation>
+    </message>
   </context>
   <context>
     <name>AIMissionPanel</name>
@@ -19781,6 +19805,24 @@ Expires: %2</source>
     <message>
       <source>Start confirmed at %1. Subsequent flight states are shown in Current flight.</source>
       <translation>已于 %1 确认起飞，后续状态请查看“本次飞行”。</translation>
+    </message>
+    <message>
+      <source>Source: synchronized aircraft mission</source>
+      <translation>来源：已与飞机同步的上传航线</translation>
+    </message>
+    <message>
+      <source>Item %1 | command %2 | frame %3
+Parameters: %4</source>
+      <translation>项目 %1 | 指令 %2 | 坐标系 %3
+参数：%4</translation>
+    </message>
+    <message>
+      <source>Review the route, then click Take off to request mission mode and normal arming. QGC checks the current flight-controller permission when you click.</source>
+      <translation>核对航线后，点击“起飞”申请任务模式和普通解锁。QGC 会在点击时复核当前飞控许可。</translation>
+    </message>
+    <message>
+      <source>Take off</source>
+      <translation>起飞</translation>
     </message>
   </context>
   <context>
@@ -20293,6 +20335,129 @@ Initial wait %6 s (budget %7 s) · uncovered after first sample %8 s</source>
     <message>
       <source>Flight tasks and reports</source>
       <translation>飞行任务与报告</translation>
+    </message>
+  </context>
+  <context>
+    <name>MissionPlanSummary</name>
+    <message>
+      <source>One or more navigation altitudes or reference frames cannot be interpreted.</source>
+      <translation>部分导航高度或高度参考无法解释。</translation>
+    </message>
+    <message>
+      <source>altitude or reference unknown</source>
+      <translation>高度或高度参考未知</translation>
+    </message>
+    <message>
+      <source>%1 m relative to Home</source>
+      <translation>相对 Home 高度 %1 米</translation>
+    </message>
+    <message>
+      <source>%1 m above terrain</source>
+      <translation>距地形高度 %1 米</translation>
+    </message>
+    <message>
+      <source>%1 m AMSL</source>
+      <translation>海拔高度 %1 米</translation>
+    </message>
+    <message>
+      <source>One or more navigation coordinates cannot be interpreted as WGS84.</source>
+      <translation>部分导航坐标无法按 WGS84 解释。</translation>
+    </message>
+    <message>
+      <source>coordinates unknown</source>
+      <translation>坐标未知</translation>
+    </message>
+    <message>
+      <source>One or more navigation coordinates are missing or outside the valid range.</source>
+      <translation>部分导航坐标缺失或超出有效范围。</translation>
+    </message>
+    <message>
+      <source>Zero navigation coordinates may select the current position; verify in QGC.</source>
+      <translation>值为零的导航坐标可能表示当前位置，请在 QGC 中核对。</translation>
+    </message>
+    <message>
+      <source>latitude %1, longitude %2</source>
+      <translation>纬度 %1，经度 %2</translation>
+    </message>
+    <message>
+      <source>A nonstandard speed/throttle action is present; its effect needs manual review.</source>
+      <translation>存在非标准调速或油门指令，需要人工核对其效果。</translation>
+    </message>
+    <message>
+      <source>Speed/throttle action; effect not interpreted</source>
+      <translation>调速或油门指令，效果尚未解释</translation>
+    </message>
+    <message>
+      <source>Set target ground speed to %1 m/s</source>
+      <translation>设置目标地速为 %1 米/秒</translation>
+    </message>
+    <message>
+      <source>Set target airspeed to %1 m/s</source>
+      <translation>设置目标空速为 %1 米/秒</translation>
+    </message>
+    <message>
+      <source>Take off to %1; %2</source>
+      <translation>起飞至%1；%2</translation>
+    </message>
+    <message>
+      <source>Land at %1; target altitude %2</source>
+      <translation>在%1降落；目标%2</translation>
+    </message>
+    <message>
+      <source>Fly to %1 at %2</source>
+      <translation>以%2飞往%1</translation>
+    </message>
+    <message>
+      <source>; hold for %1 s</source>
+      <translation>；停留 %1 秒</translation>
+    </message>
+    <message>
+      <source>Enter Return mode; destination, height and landing follow the flight-controller settings</source>
+      <translation>进入返航模式；返航目标、高度和降落行为由飞控设置决定</translation>
+    </message>
+    <message>
+      <source>Mission action %1; behavior not interpreted</source>
+      <translation>任务指令 %1，行为尚未解释</translation>
+    </message>
+    <message>
+      <source>Uninterpreted actions may change execution order or behavior; review the full route in QGC.</source>
+      <translation>未解释的指令可能改变执行顺序或行为，请在 QGC 中核对完整航线。</translation>
+    </message>
+    <message>
+      <source>; automatic continuation is disabled</source>
+      <translation>；未启用自动继续</translation>
+    </message>
+    <message>
+      <source>No synchronized uploaded mission is available to describe.</source>
+      <translation>当前没有已同步的上传航线可供说明。</translation>
+    </message>
+    <message>
+      <source>Upload a route and wait for synchronization to complete.</source>
+      <translation>请上传航线并等待同步完成。</translation>
+    </message>
+    <message>
+      <source>Flight duration and actual achieved speed cannot be determined from mission items alone.</source>
+      <translation>仅凭任务项无法确定飞行时长和实际达到的速度。</translation>
+    </message>
+    <message>
+      <source>Aircraft %1: %2 uploaded mission items, listed in stored order.</source>
+      <translation>飞机 %1：已上传 %2 个任务项，以下按存储顺序列出。</translation>
+    </message>
+    <message>
+      <source>Item %1: %2</source>
+      <translation>项目 %1：%2</translation>
+    </message>
+    <message>
+      <source>Return height, destination and landing behavior have not been read from flight-controller settings.</source>
+      <translation>尚未读取飞控的返航高度、目标位置和降落设置。</translation>
+    </message>
+    <message>
+      <source>The final item does not explicitly request Return or Land; the ending behavior is unknown.</source>
+      <translation>末项没有明确要求返航或降落，结束行为未知。</translation>
+    </message>
+    <message>
+      <source>No standard target speed is specified in this mission; flight-controller defaults were not read.</source>
+      <translation>航线未指定标准目标速度，尚未读取飞控默认速度。</translation>
     </message>
   </context>
 </TS>
