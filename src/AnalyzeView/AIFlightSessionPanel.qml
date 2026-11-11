@@ -155,9 +155,11 @@ Rectangle {
 
             QGCLabel {
                 Layout.fillWidth: true
-                text: qsTr("Confirmed: %1\nRequest: %2\nPreflight check: %3\nRoute fingerprint: %4")
+                text: qsTr("Confirmed: %1\nRequest: %2\nAuthorization: %3\nRoute fingerprint: %4")
                     .arg(root.session.confirmedAtUtc || "—").arg(root.session.requestId || "—")
-                    .arg(root.session.checkId || "—").arg(root.session.routeContentHash || "—")
+                    .arg(root.session.missionReadiness && root.session.missionReadiness.source === "flight_controller"
+                         ? qsTr("Flight-controller mission permission") : root.session.checkId || "—")
+                    .arg(root.session.routeContentHash || "—")
                 textFormat: Text.PlainText
                 wrapMode: Text.WrapAnywhere
                 font.pointSize: ScreenTools.smallFontPointSize

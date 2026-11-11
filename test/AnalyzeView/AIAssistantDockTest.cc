@@ -95,6 +95,9 @@ void AIAssistantDockTest::_resizeAndRetainConversation()
     const qreal resizedWidth = dock->width();
     QObject *missionPanel = dock->findChild<QObject*>(QStringLiteral("aiMissionPanel"));
     QVERIFY(missionPanel);
+    QVERIFY(dock->findChild<QObject*>(QStringLiteral("missionReadinessStatus")));
+    QVERIFY(!dock->findChild<QObject*>(QStringLiteral("runLocalPreflightButton")));
+    QVERIFY(!dock->findChild<QObject*>(QStringLiteral("preflightCheckItem")));
     missionPanel->setProperty("reviewed", true);
     QObject *close = dock->findChild<QObject*>(QStringLiteral("closeAIAssistantButton"));
     QVERIFY(close);

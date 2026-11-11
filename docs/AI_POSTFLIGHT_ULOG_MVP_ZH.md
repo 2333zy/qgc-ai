@@ -38,7 +38,7 @@ Python 安装在其他路径时可传 `-Python 'C:/路径/python.exe'`。依赖�
 
 默认路径为 QGC 日志保存目录中的 `FlightReports/<flightId>/`：
 
-- `context.json`：QGC 飞行任务 ID、飞机身份、冻结航线、飞前检查及日志关联依据；手动导入时不含任务航线。
+- `context.json`：QGC 飞行任务 ID、飞机身份、冻结航线、确认时的飞控任务许可及日志关联依据；手动导入时不含任务航线。
 - `log_*.ulg` 或导入的原文件名：原始 ULog。
 - `analysis.json`：完整数值分析、参数、事件、数据限制和来源字段。
 - `ai_input.json`：实际提供给模型的数值证据，省略完整参数表，并明确记录截取的事件数量。

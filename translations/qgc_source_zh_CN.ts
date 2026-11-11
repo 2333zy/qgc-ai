@@ -19482,6 +19482,54 @@ ROTATION_NONE indicates component points in direction of flight.</source>
   <context>
     <name>FlightTaskService</name>
     <message>
+      <source>Connect a PX4 aircraft to read its mission-start permission.</source>
+      <translation>请连接 PX4 飞行器，以读取飞控的任务启动许可。</translation>
+    </message>
+    <message>
+      <source>Waiting for the flight controller's health report and mission-start permission.</source>
+      <translation>正在等待飞控健康状态和任务启动许可。</translation>
+    </message>
+    <message>
+      <source>The flight controller does not currently permit mission start. Check QGC's vehicle status.</source>
+      <translation>飞控当前不允许启动任务，请查看 QGC 中的飞行器状态。</translation>
+    </message>
+    <message>
+      <source>AI mission execution currently supports PX4 aircraft only.</source>
+      <translation>AI 航线执行当前仅支持 PX4 飞行器。</translation>
+    </message>
+    <message>
+      <source>Aircraft communication is unavailable.</source>
+      <translation>飞行器通信不可用。</translation>
+    </message>
+    <message>
+      <source>A new mission requires a disarmed aircraft on the ground.</source>
+      <translation>启动新任务需要飞行器在地面且已上锁。</translation>
+    </message>
+    <message>
+      <source>Upload a mission and wait for synchronization with the aircraft to finish.</source>
+      <translation>请上传航线，并等待与飞行器同步完成。</translation>
+    </message>
+    <message>
+      <source>The flight controller permits mission start. Review and confirm the route.</source>
+      <translation>飞控允许启动任务，请核对并确认航线。</translation>
+    </message>
+    <message>
+      <source>Mission start is unavailable. Check the flight-controller status and uploaded route.</source>
+      <translation>当前无法启动任务，请查看飞控状态及已上传航线。</translation>
+    </message>
+    <message>
+      <source>The aircraft connection or route changed. Request a new confirmation.</source>
+      <translation>飞行器连接或航线已变化，请重新申请确认。</translation>
+    </message>
+    <message>
+      <source>The aircraft link changed during mission start.</source>
+      <translation>航线启动期间飞行器连接已变化。</translation>
+    </message>
+    <message>
+      <source>The flight controller does not permit arming in mission mode.</source>
+      <translation>飞控当前不允许在任务模式下解锁。</translation>
+    </message>
+    <message>
       <source>The request does not match the active aircraft.</source>
       <translation>请求与当前飞行器不一致。</translation>
     </message>
@@ -19697,9 +19745,9 @@ ROTATION_NONE indicates component points in direction of flight.</source>
       <translation>查看航线详情</translation>
     </message>
     <message>
-      <source>Check: %1
-Confirmation expires: %2</source>
-      <translation>检查编号：%1
+      <source>Confirmation: %1
+Expires: %2</source>
+      <translation>确认编号：%1
 确认截止时间：%2</translation>
     </message>
     <message>
@@ -19711,20 +19759,20 @@ Confirmation expires: %2</source>
       <translation>%1, %2 | 高度 %3 米（%4）</translation>
     </message>
     <message>
-      <source>Confirming requests mission mode and arming, which can start takeoff. These trial checks cover only part of preflight; review the route and flight area in QGC first.</source>
-      <translation>确认后将申请任务模式并解锁，飞机可能随即起飞。当前规则仅覆盖部分飞前项目，请先在 QGC 核对航线和飞行环境。</translation>
+      <source>Execution uses the flight controller's mission-start permission. Review the route and flight area before proceeding; clicking Execute mission requests mission mode and arming and may start takeoff.</source>
+      <translation>执行依据飞控的任务启动许可。请先核对航线和飞行环境；点击“执行航线”后将申请任务模式并解锁，飞机可能随即起飞。</translation>
     </message>
     <message>
-      <source>I have reviewed the route and completed the remaining preflight checks.</source>
-      <translation>我已核对航线，并完成其余飞前检查。</translation>
+      <source>I have confirmed the route and flight area.</source>
+      <translation>我已确认航线和飞行环境。</translation>
     </message>
     <message>
       <source>Cancel request</source>
       <translation>取消请求</translation>
     </message>
     <message>
-      <source>Confirm and start mission</source>
-      <translation>确认并启动航线</translation>
+      <source>Execute mission</source>
+      <translation>执行航线</translation>
     </message>
     <message>
       <source>Use QGC flight controls to take over or stop the flight. Closing this page does not cancel commands already sent.</source>
@@ -19756,12 +19804,16 @@ Confirmation expires: %2</source>
     <message>
       <source>Confirmed: %1
 Request: %2
-Preflight check: %3
+Authorization: %3
 Route fingerprint: %4</source>
       <translation>确认时间：%1
 请求编号：%2
-飞前检查：%3
+启动依据：%3
 航线指纹：%4</translation>
+    </message>
+    <message>
+      <source>Flight-controller mission permission</source>
+      <translation>飞控任务启动许可</translation>
     </message>
     <message>
       <source>Closing this page keeps recording. Data is saved when observation ends; restarting QGC does not restore an unfinished flight.</source>

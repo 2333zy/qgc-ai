@@ -111,7 +111,7 @@ Rectangle {
 
             QGCLabel {
                 Layout.fillWidth: true
-                text: qsTr("Check: %1\nConfirmation expires: %2").arg(root.execution.checkId || "—").arg(root.execution.expiresAtUtc || "—")
+                text: qsTr("Confirmation: %1\nExpires: %2").arg(root.execution.requestId || "—").arg(root.execution.expiresAtUtc || "—")
                 textFormat: Text.PlainText
                 wrapMode: Text.WrapAnywhere
                 font.pointSize: ScreenTools.smallFontPointSize
@@ -141,7 +141,7 @@ Rectangle {
         QGCLabel {
             Layout.fillWidth: true
             visible: root.awaitingConfirmation
-            text: qsTr("Confirming requests mission mode and arming, which can start takeoff. These trial checks cover only part of preflight; review the route and flight area in QGC first.")
+            text: qsTr("Execution uses the flight controller's mission-start permission. Review the route and flight area before proceeding; clicking Execute mission requests mission mode and arming and may start takeoff.")
             textFormat: Text.PlainText
             wrapMode: Text.WordWrap
             color: panelPalette.warningText
@@ -158,7 +158,7 @@ Rectangle {
             }
             QGCLabel {
                 Layout.fillWidth: true
-                text: qsTr("I have reviewed the route and completed the remaining preflight checks.")
+                text: qsTr("I have confirmed the route and flight area.")
                 wrapMode: Text.WordWrap
             }
         }
@@ -176,7 +176,7 @@ Rectangle {
             }
             QGCButton {
                 objectName: "confirmMissionExecutionButton"
-                text: qsTr("Confirm and start mission")
+                text: qsTr("Execute mission")
                 enabled: root.awaitingConfirmation && root.reviewed && root.reviewedRequestId === root.execution.requestId
                 onClicked: root.taskService.confirmMissionExecution(root.reviewedRequestId)
             }

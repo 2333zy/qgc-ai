@@ -194,11 +194,23 @@ Item {
                 width: parent.width
                 spacing: ScreenTools.defaultFontPixelHeight * 0.5
 
+                QGCLabel {
+                    objectName: "missionReadinessStatus"
+                    Layout.fillWidth: true
+                    readonly property var readiness: QGroundControl.flightTaskService.missionReadiness
+                    visible: !QGroundControl.multiVehicleManager.activeVehicle
+                        || !QGroundControl.multiVehicleManager.activeVehicle.armed
+                    text: (readiness.statusText || "") + ((readiness.reasons || []).length
+                        ? "\n" + readiness.reasons.join("\n") : "")
+                    color: readiness.canConfirm ? qgcPal.text : qgcPal.warningText
+                    textFormat: Text.PlainText
+                    wrapMode: Text.WordWrap
+                }
+
                 AIMissionPanel { id: missionPanel; objectName: "aiMissionPanel"; Layout.fillWidth: true }
                 AIFlightSessionPanel { Layout.fillWidth: true }
                 AIFlightLogAnalysisPanel { Layout.fillWidth: true }
                 AIFlightReportPanel { Layout.fillWidth: true }
-                AIPreflightPanel { Layout.fillWidth: true }
             }
         }
 
