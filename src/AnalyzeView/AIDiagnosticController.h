@@ -7,6 +7,13 @@
  *
  ****************************************************************************/
 
+/**
+ * @file AIDiagnosticController.h
+ * @brief PX4 diagnostic conversations and human-authorized mission proposals.
+ * @author lvguofei; Codex (M1 updates)
+ * @date 2026-08-11
+ * @ingroup AnalyzeView
+ */
 #pragma once
 
 #include <QtCore/QByteArray>
@@ -67,6 +74,11 @@ public:
     Q_INVOKABLE void ask(const QString &question);
     Q_INVOKABLE void askWithEvidence(const QString &question, const QString &consoleText);
     void analyzeFlightLog(const QJsonObject &analysis, const QString &question = QString());
+    /**
+     * @brief Recognize clear mission requests for the local fallback and initial facts.
+     * @param question Latest user text, excluding history and attached evidence.
+     * @return Whether to prepare a proposal locally; the model can recognize additional expressions.
+     */
     Q_INVOKABLE bool isMissionExecutionRequest(const QString &question) const;
     Q_INVOKABLE void cancel();
     Q_INVOKABLE void clearConversation();
@@ -156,7 +168,10 @@ private:
     void _startToolExecution(const QJsonArray &toolCalls);
     void _appendToolResult(const PendingConsoleToolCommand &toolCommand, const QJsonObject &result);
     bool _buildAIToolCommand(const QJsonObject &toolCall, PendingConsoleToolCommand *toolCommand, QJsonObject *immediateResult) const;
-    QJsonObject _executeImmediateToolCommand(const PendingConsoleToolCommand &toolCommand) const;
+    QJsonObject _executeImmediateToolCommand(const PendingConsoleToolCommand &toolCommand);
+    bool _missionProposalAllowed(const QString &question) const;
+    void _answerMissionLocally(const QString &question, const QVariantMap &execution);
+    QJsonObject _missionPlanForRequest() const;
     QString _consoleCommandForSensorStatus(const QString &sensorType) const;
     QString _normalizedSensorType(const QString &sensorType) const;
     bool _isSafePx4ParameterName(const QString &paramName) const;
@@ -206,6 +221,7 @@ private:
     QJsonArray _conversationHistory;
     QJsonArray _pendingMessages;
     QJsonArray _pendingToolResultMessages;
+    QJsonObject mission_execution_for_request_;
     QList<PendingConsoleToolCommand> _pendingConsoleToolCommands;
     PendingConsoleToolCommand _activeConsoleToolCommand;
     PendingConsoleToolCommand _activeMavlinkToolCommand;

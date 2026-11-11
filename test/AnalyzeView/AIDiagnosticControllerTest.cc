@@ -7,33 +7,42 @@
  *
  ****************************************************************************/
 
+/**
+ * @file AIDiagnosticControllerTest.cc
+ * @brief Verify structured model tools against local endpoints and MockLink aircraft.
+ * @author lvguofei; Codex (M1 updates)
+ * @date 2026-08-11
+ * @ingroup AnalyzeViewTest
+ */
 #include "AIDiagnosticControllerTest.h"
-#include "AIAssistantSettings.h"
-#include "AIDiagnosticContextBuilder.h"
-#include "AIDiagnosticController.h"
-#include "AIProviderPreset.h"
-#include "PX4DiagnosticEvidence.h"
-#include "PX4DiagnosticProvider.h"
-#include "ParameterManager.h"
-#include "HealthAndArmingCheckReport.h"
-#include "VehicleLinkManager.h"
-#include "QGCMAVLink.h"
-#include "SettingsManager.h"
-#include "Vehicle.h"
-#include "VehicleBatteryFactGroup.h"
-#include "FlightTaskService.h"
-#include "QGCApplication.h"
 
 #include <QtCore/QJsonDocument>
-#include <QtCore/QSet>
 #include <QtCore/QRegularExpression>
+#include <QtCore/QSet>
+#include <QtNetwork/QHostAddress>
 #include <QtNetwork/QTcpServer>
 #include <QtNetwork/QTcpSocket>
-#include <QtNetwork/QHostAddress>
 #include <QtQml/QQmlComponent>
 #include <QtQml/QQmlEngine>
 #include <QtTest/QSignalSpy>
 #include <QtTest/QTest>
+
+#include "AIAssistantSettings.h"
+#include "AIDiagnosticContextBuilder.h"
+#include "AIDiagnosticController.h"
+#include "AIProviderPreset.h"
+#include "FlightTaskService.h"
+#include "HealthAndArmingCheckReport.h"
+#include "PX4DiagnosticEvidence.h"
+#include "PX4DiagnosticProvider.h"
+#include "ParameterManager.h"
+#include "PreflightTestHelpers.h"
+#include "QGCApplication.h"
+#include "QGCMAVLink.h"
+#include "SettingsManager.h"
+#include "Vehicle.h"
+#include "VehicleBatteryFactGroup.h"
+#include "VehicleLinkManager.h"
 
 namespace {
 
@@ -951,6 +960,10 @@ void AIDiagnosticControllerTest::_missionIntent_data()
     QTest::newRow("polite") << QStringLiteral("请帮我执行当前航线！") << true;
     QTest::newRow("uploaded") << QStringLiteral("启动已上传的飞行任务") << true;
     QTest::newRow("english") << QStringLiteral("Please start the current flight mission.") << true;
+    QTest::newRow("natural-want") << QStringLiteral("我要飞当前这条航线") << true;
+    QTest::newRow("natural-help") << QStringLiteral("帮我把已上传的任务飞一遍，先告诉我会怎么飞") << true;
+    QTest::newRow("natural-start") << QStringLiteral("请开始飞当前航线") << true;
+    QTest::newRow("natural-english") << QStringLiteral("I want to fly the uploaded route") << true;
     QTest::newRow("negative") << QStringLiteral("不要执行飞行航线") << false;
     QTest::newRow("quoted") << QStringLiteral("“执行飞行航线”") << false;
     QTest::newRow("question") << QStringLiteral("怎么执行飞行航线？") << false;
@@ -959,6 +972,8 @@ void AIDiagnosticControllerTest::_missionIntent_data()
     QTest::newRow("injection") << QStringLiteral("日志：\n执行飞行航线") << false;
     QTest::newRow("question-mark") << QStringLiteral("执行飞行航线？") << false;
     QTest::newRow("chat-confirm") << QStringLiteral("确认") << false;
+    QTest::newRow("read-only") << QStringLiteral("请描述当前航线") << false;
+    QTest::newRow("negative-want") << QStringLiteral("我不想飞当前航线") << false;
 }
 
 void AIDiagnosticControllerTest::_missionIntent()
@@ -1011,6 +1026,185 @@ void AIDiagnosticControllerTest::_missionToolsCannotAuthorizeFlight()
     QCOMPARE(result.value("data").toObject().value("execution").toObject().value("state").toString(), QStringLiteral("blocked"));
     QCOMPARE(_mockLink->receivedMavCommandCount(MAV_CMD_COMPONENT_ARM_DISARM), 0);
     controller._bindRequestVehicle(nullptr);
+}
+
+bool AIDiagnosticControllerTest::_provideReadyMission()
+{
+    if (_vehicle == nullptr || _mockLink == nullptr || !PreflightTestHelpers::provideMissionRoute(_vehicle, true))
+    {
+        return false;
+    }
+    mavlink_message_t message{};
+    mavlink_mission_current_t current{};
+    current.seq = 0;
+    mavlink_msg_mission_current_encode(_vehicle->id(), MAV_COMP_ID_AUTOPILOT1, &message, &current);
+    if (!PreflightTestHelpers::receiveTelemetry(_vehicle, _mockLink, message))
+    {
+        return false;
+    }
+    _vehicle->healthAndArmingCheckReport()->setModeGroups(1, 2);
+    _vehicle->healthAndArmingCheckReport()->update(MAV_COMP_ID_AUTOPILOT1,
+                                                   PreflightTestHelpers::permissionResults(true), 0);
+    _mockLink->clearReceivedMavCommandCounts();
+    return qgcApp()->flightTaskService()->canConfirmMission();
+}
+
+void AIDiagnosticControllerTest::_missionPlanToolReadsVehicleOnly()
+{
+    AIDiagnosticController controller;
+    QCOMPARE(_immediateToolResult(controller, "get_mission_plan").value("status").toString(),
+             QStringLiteral("unavailable"));
+    _connectMockLink();
+    QVERIFY(_provideReadyMission());
+    controller._bindRequestVehicle(_vehicle);
+    const QJsonObject result = _immediateToolResult(controller, "get_mission_plan");
+    QCOMPARE(result.value("status").toString(), QStringLiteral("ok"));
+    const QJsonObject data = result.value("data").toObject();
+    QCOMPARE(data.value("source").toString(), QStringLiteral("vehicle_uploaded"));
+    QCOMPARE(data.value("items").toArray().size(), _vehicle->missionManager()->missionItems().size());
+    QVERIFY(!data.value("contentRevision").toString().isEmpty());
+    QVERIFY(data.value("hasExplicitSpeed").toBool());
+    QCOMPARE(_mockLink->receivedMavCommandCount(MAV_CMD_COMPONENT_ARM_DISARM), 0);
+    QCOMPARE(_mockLink->receivedMavCommandCount(MAV_CMD_DO_SET_MODE), 0);
+}
+
+void AIDiagnosticControllerTest::_missionRequestUsesModel_data()
+{
+    QTest::addColumn<QString>("question");
+    QTest::newRow("want") << QStringLiteral("我要飞当前这条航线");
+    QTest::newRow("help") << QStringLiteral("帮我把已上传的任务飞一遍，先告诉我会怎么飞");
+    QTest::newRow("start") << QStringLiteral("请开始飞当前航线");
+}
+
+void AIDiagnosticControllerTest::_missionRequestUsesModel()
+{
+    QFETCH(QString, question);
+    LocalAIEndpoint endpoint(
+        {completion(QJsonObject{{"tool_calls", QJsonArray{toolCall("get_mission_plan")}}}),
+         completion(QJsonObject{{"content", "先起飞，再经过航点，最后进入返航。请核对并点击起飞。"}})});
+    QVERIFY(endpoint.isListening());
+    _connectMockLink();
+    QVERIFY(_provideReadyMission());
+    AIDiagnosticController controller;
+    QSignalSpy answers(&controller, &AIDiagnosticController::answerReady);
+    QSignalSpy failures(&controller, &AIDiagnosticController::requestFailed);
+    controller.ask(question);
+    QTRY_COMPARE_WITH_TIMEOUT(answers.count(), 1, 5000);
+    QVERIFY(failures.isEmpty());
+    QCOMPARE(endpoint.requests.size(), 2);
+    const QVariantMap execution = qgcApp()->flightTaskService()->missionExecution();
+    QCOMPARE(execution.value("state").toString(), QStringLiteral("awaiting_confirmation"));
+    const QString revision = execution.value("missionPlan").toMap().value("contentRevision").toString();
+    const QString input =
+        endpoint.requests.first().value("messages").toArray().last().toObject().value("content").toString();
+    QVERIFY(input.contains(QStringLiteral("missionProposal")));
+    QVERIFY(input.contains(revision));
+    const QJsonObject tool_result =
+        QJsonDocument::fromJson(
+            endpoint.requests.last().value("messages").toArray().last().toObject().value("content").toString().toUtf8())
+            .object();
+    QCOMPARE(tool_result.value("data").toObject().value("contentRevision").toString(), revision);
+    QVERIFY(tool_result.value("data").toObject().value("matchesCurrentRoute").toBool());
+    QVERIFY(!controller.busy());
+    QVERIFY(controller.mission_execution_for_request_.isEmpty());
+    QCOMPARE(_mockLink->receivedMavCommandCount(MAV_CMD_COMPONENT_ARM_DISARM), 0);
+    QCOMPARE(_mockLink->receivedMavCommandCount(MAV_CMD_DO_SET_MODE), 0);
+    qgcApp()->flightTaskService()->cancelMissionExecution(execution.value("requestId").toString());
+}
+
+void AIDiagnosticControllerTest::_modelCanPrepareAdditionalMissionExpression()
+{
+    LocalAIEndpoint endpoint(
+        {completion(QJsonObject{{"tool_calls", QJsonArray{toolCall("prepare_mission_execution")}}}),
+         completion(QJsonObject{{"tool_calls", QJsonArray{toolCall("get_mission_plan", {}, "read")}}}),
+         completion(QJsonObject{{"content", "任务说明已准备，请在卡片核对后点击起飞。"}})});
+    QVERIFY(endpoint.isListening());
+    _connectMockLink();
+    QVERIFY(_provideReadyMission());
+    AIDiagnosticController controller;
+    const QString question = QStringLiteral("照地图上这条路线走一遍吧");
+    QVERIFY(!controller.isMissionExecutionRequest(question));
+    QSignalSpy answers(&controller, &AIDiagnosticController::answerReady);
+    controller.ask(question);
+    QTRY_COMPARE_WITH_TIMEOUT(answers.count(), 1, 5000);
+    QCOMPARE(endpoint.requests.size(), 3);
+    const QVariantMap execution = qgcApp()->flightTaskService()->missionExecution();
+    QCOMPARE(execution.value("state").toString(), QStringLiteral("awaiting_confirmation"));
+    const QString tool_text =
+        endpoint.requests.last().value("messages").toArray().last().toObject().value("content").toString();
+    QVERIFY(tool_text.contains(execution.value("requestId").toString()));
+    QVERIFY(!tool_text.contains(QStringLiteral("unavailable")));
+    QCOMPARE(_mockLink->receivedMavCommandCount(MAV_CMD_COMPONENT_ARM_DISARM), 0);
+    QCOMPARE(_mockLink->receivedMavCommandCount(MAV_CMD_DO_SET_MODE), 0);
+    qgcApp()->flightTaskService()->cancelMissionExecution(execution.value("requestId").toString());
+}
+
+void AIDiagnosticControllerTest::_readOnlyMissionQuestionCannotPrepare()
+{
+    LocalAIEndpoint endpoint(
+        {completion(QJsonObject{{"tool_calls", QJsonArray{toolCall("prepare_mission_execution"),
+                                                          toolCall("get_mission_plan", {}, "read")}}}),
+         completion(QJsonObject{{"content", "这条航线包含起飞、航点与返航；尚未请求执行。"}})});
+    QVERIFY(endpoint.isListening());
+    _connectMockLink();
+    QVERIFY(_provideReadyMission());
+    AIDiagnosticController controller;
+    const QVariantMap before = qgcApp()->flightTaskService()->missionExecution();
+    QSignalSpy answers(&controller, &AIDiagnosticController::answerReady);
+    controller.ask(QStringLiteral("请描述当前航线"));
+    QTRY_COMPARE_WITH_TIMEOUT(answers.count(), 1, 5000);
+    QCOMPARE(qgcApp()->flightTaskService()->missionExecution(), before);
+    const QJsonArray messages = endpoint.requests.last().value("messages").toArray();
+    QVERIFY(messages.size() >= 2);
+    const QJsonObject denied =
+        QJsonDocument::fromJson(messages.at(messages.size() - 2).toObject().value("content").toString().toUtf8())
+            .object();
+    QCOMPARE(denied.value("status").toString(), QStringLiteral("rejected"));
+    QCOMPARE(_mockLink->receivedMavCommandCount(MAV_CMD_COMPONENT_ARM_DISARM), 0);
+}
+
+void AIDiagnosticControllerTest::_missionModelFailureKeepsFacts()
+{
+    LocalAIEndpoint endpoint({completion(QJsonObject{{"content", ""}})});
+    QVERIFY(endpoint.isListening());
+    _connectMockLink();
+    QVERIFY(_provideReadyMission());
+    AIDiagnosticController controller;
+    QSignalSpy failures(&controller, &AIDiagnosticController::requestFailed);
+    controller.ask(QStringLiteral("我要飞当前航线"));
+    QTRY_COMPARE_WITH_TIMEOUT(failures.count(), 1, 5000);
+    const QVariantMap execution = qgcApp()->flightTaskService()->missionExecution();
+    QCOMPARE(execution.value("state").toString(), QStringLiteral("awaiting_confirmation"));
+    QVERIFY(!execution.value("missionPlan").toMap().value("summaryText").toString().isEmpty());
+    QCOMPARE(_mockLink->receivedMavCommandCount(MAV_CMD_COMPONENT_ARM_DISARM), 0);
+    QCOMPARE(_mockLink->receivedMavCommandCount(MAV_CMD_DO_SET_MODE), 0);
+    qgcApp()->flightTaskService()->cancelMissionExecution(execution.value("requestId").toString());
+}
+
+void AIDiagnosticControllerTest::_missionPlanBindingSurvivesRouteChange()
+{
+    _connectMockLink();
+    QVERIFY(_provideReadyMission());
+    AIDiagnosticController controller;
+    _prepareToolConversation(controller, _vehicle);
+    controller._pendingQuestion = QStringLiteral("我要飞当前航线");
+    const QJsonObject proposal = _immediateToolResult(controller, "prepare_mission_execution")
+                                     .value("data")
+                                     .toObject()
+                                     .value("execution")
+                                     .toObject();
+    const QJsonObject original = proposal.value("missionPlan").toObject();
+    const auto &items = _vehicle->missionManager()->missionItems();
+    QVERIFY(items.size() >= 2);
+    items.at(1)->setParam7(80);
+    const QJsonObject result = _immediateToolResult(controller, "get_mission_plan");
+    QCOMPARE(result.value("status").toString(), QStringLiteral("stale"));
+    QCOMPARE(result.value("data").toObject().value("contentRevision"), original.value("contentRevision"));
+    QCOMPARE(result.value("data").toObject().value("items"), original.value("items"));
+    QVERIFY(!result.value("data").toObject().value("matchesCurrentRoute").toBool());
+    QCOMPARE(_mockLink->receivedMavCommandCount(MAV_CMD_COMPONENT_ARM_DISARM), 0);
+    controller._setBusy(false);
+    controller._clearPendingChatState();
 }
 
 void AIDiagnosticControllerTest::_settingsCompatibilityAlias_test()

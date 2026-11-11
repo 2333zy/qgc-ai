@@ -7,6 +7,13 @@
  *
  ****************************************************************************/
 
+/**
+ * @file AIDiagnosticControllerTest.h
+ * @brief Regression coverage for diagnostic tools and mission proposal boundaries.
+ * @author lvguofei; Codex (M1 updates)
+ * @date 2026-08-11
+ * @ingroup AnalyzeViewTest
+ */
 #pragma once
 
 #include "UnitTest.h"
@@ -24,6 +31,13 @@ private slots:
     void _missionIntent();
     void _localMissionRequestDoesNotUseNetwork();
     void _missionToolsCannotAuthorizeFlight();
+    void _missionPlanToolReadsVehicleOnly();
+    void _missionRequestUsesModel_data();
+    void _missionRequestUsesModel();
+    void _modelCanPrepareAdditionalMissionExpression();
+    void _readOnlyMissionQuestionCannotPrepare();
+    void _missionModelFailureKeepsFacts();
+    void _missionPlanBindingSurvivesRouteChange();
     void _settingsCompatibilityAlias_test();
     void _contextSchemaWithoutVehicle_test();
     void _responseLanguagePolicy_test();
@@ -66,4 +80,5 @@ private slots:
 private:
     QJsonObject _immediateToolResult(AIDiagnosticController &controller, const QString &name, const QJsonObject &arguments = QJsonObject());
     void _prepareToolConversation(AIDiagnosticController &controller, Vehicle *vehicle);
+    bool _provideReadyMission();
 };
