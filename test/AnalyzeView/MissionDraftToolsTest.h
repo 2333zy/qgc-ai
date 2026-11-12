@@ -19,4 +19,10 @@ class MissionDraftToolsTest : public UnitTest
     void invalidCreation();
     void pendingReturnHeight();
     void offlineAndScope();
+    void multiTurnEdits();
+    void invalidEdits_data();
+    void invalidEdits();
+    void appendOrderAndRetry();
+    void globalAndIndividualHeights();
+    void returnRequirementAndEndAction();
 };
