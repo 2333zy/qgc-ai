@@ -46,6 +46,8 @@ private slots:
     void _missionPanelPersistenceAndLayout();
     void _missionPanelSingleTakeoffClick();
     void verifiedDraftSessionBinding();
+    void verifiedReturnSettingSessionBinding();
+    void changedReturnSettingInvalidatesTakeoff();
     void editedDraftInvalidatesTakeoff();
 
    private:

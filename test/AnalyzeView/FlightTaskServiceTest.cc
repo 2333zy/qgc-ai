@@ -23,6 +23,7 @@
 #include "AppSettings.h"
 #include "FlightTaskService.h"
 #include "MissionPlanningService.h"
+#include "ParameterManager.h"
 #include "PlanMasterController.h"
 #include "PreflightTestHelpers.h"
 #include "QGCApplication.h"
@@ -115,6 +116,73 @@ void FlightTaskServiceTest::verifiedDraftSessionBinding()
              QJsonDocument::fromVariant(proposal.value("mission")).toJson());
     QVERIFY(session.value("missionUpload").toMap().value("readbackComplete").toBool());
     QVERIFY(session.value("missionUpload").toMap().value("verified").toBool());
+}
+
+void FlightTaskServiceTest::verifiedReturnSettingSessionBinding()
+{
+    _connectMockLink();
+    FlightTaskService service;
+    QVERIFY(_prepareReady(service));
+    MissionPlanningService *planning = qgcApp()->missionPlanningService();
+    QVariantMap input = flightDraft();
+    input.insert("requested_return_altitude_m", 10.0);
+    QVERIFY(planning->createDraft(input).value("ok").toBool());
+    const QVariantMap draft = planning->draft();
+    const QVariantMap setting = planning->prepareReturnSetting(draft.value("draftId").toString(), 1);
+    QVERIFY(setting.value("ok").toBool());
+    QVERIFY(planning->confirmReturnSetting(setting.value("confirmationId").toString()).value("ok").toBool());
+    QTRY_VERIFY_WITH_TIMEOUT(planning->returnSettingState().value("verified").toBool(), 10000);
+    PlanMasterController editor;
+    editor.setFlyView(false);
+    editor.start();
+    const QVariantMap upload = planning->prepareUpload(&editor, draft.value("draftId").toString(), 1);
+    QVERIFY(upload.value("ok").toBool());
+    QVERIFY(planning->applyAndUpload(upload.value("applicationId").toString()).value("ok").toBool());
+    QTRY_VERIFY_WITH_TIMEOUT(planning->uploadState().value("verified").toBool(), 15000);
+    QVERIFY(reportMissionStart(_vehicle, _mockLink));
+    const QVariantMap proposal = service.prepareMissionExecution(_vehicle);
+    QCOMPARE(proposal.value("state").toString(), QString("awaiting_confirmation"));
+    QCOMPARE(proposal.value("returnSetting").toMap().value("requestedValue").toDouble(), 10.0);
+    QCOMPARE(_mockLink->receivedMavCommandCount(MAV_CMD_COMPONENT_ARM_DISARM), 0);
+    service.confirmMissionExecution(proposal.value("requestId").toString());
+    QTRY_COMPARE_WITH_TIMEOUT(service.missionExecution().value("state").toString(), QString("waiting_takeoff"), 5000);
+    QCOMPARE(_mockLink->receivedMavCommandCount(MAV_CMD_COMPONENT_ARM_DISARM), 1);
+    const QVariantMap session = service.sessions()->currentSession();
+    QCOMPARE(session.value("returnSetting").toMap().value("operationId"),
+             planning->returnSettingState().value("operationId"));
+    QVERIFY(session.value("returnSetting").toMap().value("readbackComplete").toBool());
+}
+
+void FlightTaskServiceTest::changedReturnSettingInvalidatesTakeoff()
+{
+    _connectMockLink();
+    FlightTaskService service;
+    QVERIFY(_prepareReady(service));
+    MissionPlanningService *planning = qgcApp()->missionPlanningService();
+    QVariantMap input = flightDraft();
+    input.insert("requested_return_altitude_m", 10.0);
+    QVERIFY(planning->createDraft(input).value("ok").toBool());
+    const QVariantMap draft = planning->draft();
+    const QVariantMap setting = planning->prepareReturnSetting(draft.value("draftId").toString(), 1);
+    QVERIFY(setting.value("ok").toBool());
+    QVERIFY(planning->confirmReturnSetting(setting.value("confirmationId").toString()).value("ok").toBool());
+    QTRY_VERIFY_WITH_TIMEOUT(planning->returnSettingState().value("verified").toBool(), 10000);
+    PlanMasterController editor;
+    editor.setFlyView(false);
+    editor.start();
+    const QVariantMap upload = planning->prepareUpload(&editor, draft.value("draftId").toString(), 1);
+    QVERIFY(upload.value("ok").toBool());
+    QVERIFY(planning->applyAndUpload(upload.value("applicationId").toString()).value("ok").toBool());
+    QTRY_VERIFY_WITH_TIMEOUT(planning->uploadState().value("verified").toBool(), 15000);
+    QVERIFY(reportMissionStart(_vehicle, _mockLink));
+    const QVariantMap proposal = service.prepareMissionExecution(_vehicle);
+    QCOMPARE(proposal.value("state").toString(), QString("awaiting_confirmation"));
+    _vehicle->parameterManager()->getParameter(-1, "RTL_DESCEND_ALT")->containerSetRawValue(15.0F);
+    service.confirmMissionExecution(proposal.value("requestId").toString());
+    QCOMPARE(service.missionExecution().value("state").toString(), QString("invalidated"));
+    QCOMPARE(_mockLink->receivedMavCommandCount(MAV_CMD_COMPONENT_ARM_DISARM), 0);
+    QCOMPARE(_mockLink->receivedMavCommandCount(MAV_CMD_DO_SET_MODE), 0);
+    QVERIFY(!planning->uploadState().value("verified").toBool());
 }
 
 void FlightTaskServiceTest::editedDraftInvalidatesTakeoff()

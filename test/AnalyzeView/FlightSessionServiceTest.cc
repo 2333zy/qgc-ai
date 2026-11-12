@@ -1,8 +1,8 @@
 /**
  * @file FlightSessionServiceTest.cc
- * @brief Verify bounded flight records and persistent verified-mission provenance.
- * @author Original contributors: see Git history; Codex (M4 provenance assertions)
- * @date 2026-11-12 (M4 provenance assertions)
+ * @brief Verify bounded flight records and persistent mission/return-setting provenance.
+ * @author Original contributors: see Git history; Codex (M4/M5 provenance assertions)
+ * @date 2026-11-12 (M4/M5 provenance assertions)
  * @ingroup AnalyzeViewTest
  */
 #include "FlightSessionServiceTest.h"
@@ -667,13 +667,21 @@ void FlightSessionServiceTest::_flightRecordEndSave()
                               {"home", QJsonObject{{"latitude", 47.397}}}};
     const QVariantMap preflight{{"checkId", "preflight-test"}, {"summary", QStringLiteral("飞前检查通过")}};
     QVariantMap request = observationRequest();
+    const QVariantMap return_setting{{"operationId", "verified-return-setting-test"},
+                                     {"parameter", "RTL_RETURN_ALT"},
+                                     {"requestedValue", 10.0},
+                                     {"verified", true},
+                                     {"writeAcknowledged", true},
+                                     {"readbackComplete", true}};
     const QVariantMap upload{{"uploadId", "verified-upload-test"},
                              {"draftId", "draft-version-test"},
                              {"revision", 2},
                              {"verified", true},
                              {"readbackComplete", true},
+                             {"returnSetting", return_setting},
                              {"mission", snapshot.value("mission").toObject().toVariantMap()}};
     request.insert("missionUpload", upload);
+    request.insert("returnSetting", return_setting);
     const QString id = sessions.beginSession(&vehicle, request, {}, preflight, snapshot);
     QVERIFY(!id.isEmpty());
     const QString path = QDir(_recordsDirectory.path()).filePath(QStringLiteral("FlightRecords/%1.json").arg(id));
@@ -703,6 +711,8 @@ void FlightSessionServiceTest::_flightRecordEndSave()
     QCOMPARE(session.value("preflightReport").toObject().toVariantMap(), preflight);
     QCOMPARE(session.value("missionUpload").toObject().toVariantMap(), upload);
     QCOMPARE(report.value("missionUpload").toObject().toVariantMap(), upload);
+    QCOMPARE(session.value("returnSetting").toObject().toVariantMap(), return_setting);
+    QCOMPARE(report.value("returnSetting").toObject().toVariantMap(), return_setting);
     QCOMPARE(session.value("outcome").toString(), QStringLiteral("landed_completion_unknown"));
     QCOMPARE(session.value("events").toArray().last().toObject().value("type").toString(), QStringLiteral("observation_ended"));
     const QJsonArray samples = record.value("samples").toArray();

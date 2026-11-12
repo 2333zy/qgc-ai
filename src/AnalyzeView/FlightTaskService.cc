@@ -55,6 +55,8 @@ FlightTaskService::FlightTaskService(QObject *parent)
     _activeVehicleChanged(MultiVehicleManager::instance()->activeVehicle());
     connect(qgcApp()->missionPlanningService(), &MissionPlanningService::uploadStateChanged, this,
             &FlightTaskService::_notifyReadiness);
+    connect(qgcApp()->missionPlanningService(), &MissionPlanningService::returnSettingsChanged, this,
+            &FlightTaskService::_notifyReadiness);
 }
 
 void FlightTaskService::_activeVehicleChanged(Vehicle *vehicle)
@@ -182,6 +184,7 @@ QVariantMap FlightTaskService::missionReadiness() const
         }
         reasons.append(_nativePermissionProblems());
         reasons.append(qgcApp()->missionPlanningService()->uploads()->executionProblems(_activeVehicle));
+        reasons.append(qgcApp()->missionPlanningService()->returnService()->executionProblems(_activeVehicle));
     }
     const bool ready = reasons.isEmpty();
     return {{QStringLiteral("state"), ready ? QStringLiteral("ready") : QStringLiteral("blocked")},
@@ -241,6 +244,8 @@ QVariantMap FlightTaskService::prepareMissionExecution(Vehicle *expectedVehicle,
         {QStringLiteral("completePreflight"), false}};
     _missionExecution.insert(QStringLiteral("missionUpload"),
                              qgcApp()->missionPlanningService()->uploads()->verifiedBinding(expectedVehicle));
+    const QVariantMap return_binding = _missionExecution.value("missionUpload").toMap().value("returnSetting").toMap();
+    _missionExecution.insert(QStringLiteral("returnSetting"), return_binding);
     _confirmationAge.invalidate();
     if (!should_wait_for_explanation)
     {
@@ -306,6 +311,8 @@ QStringList FlightTaskService::_confirmationProblems() const
         reasons.append(tr("Finish or archive the existing flight observation before confirming another mission."));
     }
     const QVariantMap live = missionReadiness();
+    reasons.append(qgcApp()->missionPlanningService()->returnService()->bindingProblems(
+        _missionVehicle, _missionExecution.value("returnSetting").toMap()));
     if (!_missionVehicle || _missionVehicle != _activeVehicle) reasons.append(tr("The active aircraft changed or disconnected."));
     if (!live.value(QStringLiteral("canConfirm")).toBool()) {
         reasons.append(live.value(QStringLiteral("statusText")).toString());
@@ -488,6 +495,9 @@ QStringList FlightTaskService::_startProblems(bool checkPermissions) const
         reasons.append(_nativePermissionProblems());
     }
     reasons.append(qgcApp()->missionPlanningService()->uploads()->executionProblems(_missionVehicle));
+    MissionReturnService *return_service = qgcApp()->missionPlanningService()->returnService();
+    reasons.append(return_service->executionProblems(_missionVehicle));
+    reasons.append(return_service->bindingProblems(_missionVehicle, _missionExecution.value("returnSetting").toMap()));
     reasons.removeDuplicates();
     return reasons;
 }

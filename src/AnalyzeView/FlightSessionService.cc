@@ -164,6 +164,7 @@ QString FlightSessionService::beginSession(Vehicle *vehicle, const QVariantMap &
         {QStringLiteral("routeContentHash"), routeContentHash(snapshot.value(QStringLiteral("mission")).toObject())},
         {QStringLiteral("mission"), snapshot.value(QStringLiteral("mission")).toObject().toVariantMap()},
         {QStringLiteral("missionUpload"), request.value(QStringLiteral("missionUpload"))},
+        {QStringLiteral("returnSetting"), request.value(QStringLiteral("returnSetting"))},
         {QStringLiteral("home"), snapshot.value(QStringLiteral("home")).toObject().toVariantMap()},
         {QStringLiteral("preflightReport"), preflightReport},
         {QStringLiteral("profile"), request.value(QStringLiteral("profile"))},
