@@ -24,6 +24,10 @@ Rectangle {
     property bool hasPendingEdits: false
     property string feedback: ""
     property int nextPointNumber: 1
+    property string loadedDraftId: ""
+    property int loadedRevision: 0
+    property bool hasExternalChanges: false
+    property bool isPublishingDraft: false
     readonly property var currentDraft: service ? service.draft : ({})
     readonly property bool hasDraft: !!service && service.hasDraft
     readonly property real margin: ScreenTools.defaultFontPixelHeight * 0.5
@@ -60,10 +64,11 @@ Rectangle {
     }
 
     function loadDraft() {
-        if (!hasDraft) {
+        const latest = service ? service.draft : ({})
+        if (!latest.draftId) {
             return
         }
-        const mission = currentDraft.mission
+        const mission = latest.mission
         const origin = mission.origin_coordinate
         originLatitude.text = String(origin.latitude)
         originLongitude.text = String(origin.longitude)
@@ -91,7 +96,30 @@ Rectangle {
                 nextPointNumber = Math.max(nextPointNumber, Number(match[1]) + 1)
             }
         }
+        loadedDraftId = latest.draftId
+        loadedRevision = latest.revision
+        hasExternalChanges = false
         hasPendingEdits = false
+    }
+
+    function synchronizeDraft() {
+        if (isPublishingDraft) {
+            return
+        }
+        const latest = service ? service.draft : ({})
+        if (!latest.draftId) {
+            loadedDraftId = ""
+            loadedRevision = 0
+            hasExternalChanges = false
+            return
+        }
+        if (!hasPendingEdits) {
+            loadDraft()
+            feedback = qsTr("已载入最新草稿，请核对地图与任务详情。")
+        } else if (loadedDraftId !== latest.draftId || loadedRevision !== latest.revision) {
+            hasExternalChanges = true
+            feedback = qsTr("AI 或其他界面已更新草稿。手工输入已保留；请先载入最新草稿再继续编辑。")
+        }
     }
 
     function inputRequest() {
@@ -128,9 +156,15 @@ Rectangle {
         if (!service) {
             return
         }
+        if (hasExternalChanges) {
+            feedback = qsTr("草稿版本已更新。请先载入最新草稿，避免用旧输入覆盖新版本。")
+            return
+        }
+        isPublishingDraft = true
         const result = hasDraft
-                ? service.replaceDraft(currentDraft.draftId, currentDraft.revision, inputRequest())
+                ? service.replaceDraft(loadedDraftId, loadedRevision, inputRequest())
                 : service.createDraft(inputRequest())
+        isPublishingDraft = false
         if (!result.ok) {
             hasPendingEdits = true
             const messages = [qsTr("本次输入无效，原计划和上一份有效草稿保持不变。")]
@@ -140,7 +174,7 @@ Rectangle {
             feedback = messages.join("\n")
             return
         }
-        hasPendingEdits = false
+        loadDraft()
         feedback = qsTr("草稿已生成，请核对地图与任务详情。")
         previewRequested()
     }
@@ -161,6 +195,14 @@ Rectangle {
             loadDraft()
         } else {
             addPoint()
+            hasPendingEdits = false
+        }
+    }
+
+    Connections {
+        target: root.service
+        function onDraftChanged() {
+            root.synchronizeDraft()
         }
     }
 
@@ -184,6 +226,23 @@ Rectangle {
                 Layout.fillWidth: true
                 QGCLabel { text: qsTr("本地航线草稿"); Layout.fillWidth: true }
                 QGCButton { text: qsTr("收起"); onClicked: root.closeRequested() }
+            }
+            QGCLabel {
+                Layout.fillWidth: true
+                visible: root.hasExternalChanges
+                text: qsTr("已有更新；表单保留了您的未保存输入。请先载入最新草稿。")
+                color: palette.warningText
+                wrapMode: Text.WordWrap
+            }
+            QGCButton {
+                objectName: "loadLatestMissionDraftButton"
+                text: qsTr("载入最新草稿（替换表单输入）")
+                Layout.fillWidth: true
+                visible: root.hasExternalChanges
+                onClicked: {
+                    root.loadDraft()
+                    root.feedback = qsTr("已载入最新版本，可继续修改。")
+                }
             }
             QGCLabel {
                 Layout.fillWidth: true
@@ -337,6 +396,7 @@ Rectangle {
                 objectName: "generateMissionDraftButton"
                 text: qsTr("生成 / 更新草稿预览")
                 Layout.fillWidth: true
+                enabled: !root.hasExternalChanges
                 onClicked: root.generateDraft()
             }
             QGCLabel {
@@ -365,7 +425,8 @@ Rectangle {
                 objectName: "applyMissionDraftButton"
                 Layout.fillWidth: true
                 text: qsTr("应用到规划")
-                enabled: root.hasDraft && !root.hasPendingEdits && !root.currentDraft.hasUnappliedRequirements
+                enabled: root.hasDraft && !root.hasPendingEdits && !root.hasExternalChanges
+                         && !root.currentDraft.hasUnappliedRequirements
                          && !!root.planController && !root.planController.syncInProgress
                 onClicked: root.applyRequested(root.currentDraft.draftId, root.currentDraft.revision)
             }

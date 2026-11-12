@@ -7,6 +7,14 @@
  *
  ****************************************************************************/
 
+/**
+ * @file PlanView.qml
+ * @brief Native plan editor and isolated local draft map previews.
+ * @author QGroundControl contributors; Codex (M3 additions)
+ * @date 2026-11-12 (M3 additions)
+ * @ingroup QmlControls
+ */
+
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Dialogs
@@ -80,6 +88,36 @@ Item {
         coordinate.longitude = coordinate.longitude.toFixed(_decimalPlaces)
         coordinate.altitude  = coordinate.altitude.toFixed(_decimalPlaces)
         return coordinate
+    }
+
+    function fitMissionDraft() {
+        const controller = mission_planning_service_.previewController
+        if (!controller || !controller.visualItems) {
+            return
+        }
+        const coordinates = []
+        for (let i = 0; i < controller.visualItems.count; ++i) {
+            const item = controller.visualItems.get(i)
+            if (item && item.specifiesCoordinate && item.coordinate.isValid) {
+                coordinates.push(item.coordinate)
+            }
+        }
+        if (coordinates.length > 0) {
+            mapFitFunctions.fitMapViewportToAllCoordinates(coordinates)
+        }
+    }
+
+    function showMissionDraft() {
+        if (!mission_planning_service_.hasDraft) {
+            return
+        }
+        layerTabBar.currentIndex = 0
+        layerTabBarUTMSP.currentIndex = 0
+        planControlColapsed = false
+        is_draft_panel_open_ = true
+        toolStrip.allAddClickBoolsOff()
+        // Fit after the draft editor's width has been included in the map viewport.
+        Qt.callLater(fitMissionDraft)
     }
 
     function draftApplicationError(result) {
@@ -866,18 +904,7 @@ Item {
                 onApplyRequested: (draftId, revision) => requestDraftApplication(draftId, revision)
                 onPreviewRequested: {
                     toolStrip.allAddClickBoolsOff()
-                    const controller = mission_planning_service_.previewController
-                    if (!controller || !controller.visualItems) {
-                        return
-                    }
-                    const coordinates = []
-                    for (let i = 0; i < controller.visualItems.count; ++i) {
-                        const item = controller.visualItems.get(i)
-                        if (item && item.specifiesCoordinate && item.coordinate.isValid) {
-                            coordinates.push(item.coordinate)
-                        }
-                    }
-                    mapFitFunctions.fitMapViewportToAllCoordinates(coordinates)
+                    _root.fitMissionDraft()
                 }
             }
             // GeoFence Editor

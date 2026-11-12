@@ -44,6 +44,9 @@ class MissionPlanningService : public QObject
     /** @return Mission JSON produced by native QGC serialization; empty when no draft exists. */
     QJsonObject missionDocument() const;
 
+    /** @brief Ask the native UI to show the current local preview; ignored when there is no draft. */
+    Q_INVOKABLE void requestPreview();
+
     /**
      * @brief Validate a complete request before publishing a new isolated draft.
      * @param request WGS84 coordinates, relative-Home heights in metres and speed in m/s.
@@ -94,6 +97,7 @@ class MissionPlanningService : public QObject
    signals:
     void draftChanged();
     void validationChanged();
+    void previewRequested();
 
    private:
     QVariantMap storeDraft(const QVariantMap &request, bool is_replacement);

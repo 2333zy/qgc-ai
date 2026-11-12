@@ -277,6 +277,14 @@ bool MissionPlanningService::hasDraft() const
     return !draft_.isEmpty();
 }
 
+void MissionPlanningService::requestPreview()
+{
+    if (hasDraft())
+    {
+        emit previewRequested();
+    }
+}
+
 bool MissionPlanningService::matchesVersion(const QString &draftId, int expectedRevision) const
 {
     return hasDraft() && draft_.value("draftId").toString() == draftId &&

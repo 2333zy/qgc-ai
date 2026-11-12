@@ -9,8 +9,8 @@
 
 /**
  * @file AIDiagnosticController.cc
- * @brief Model tool orchestration, mission explanations and local proposal fallback.
- * @author lvguofei; Codex (M1 updates)
+ * @brief Model tools for PX4 diagnostics, local mission drafts and human flight proposals.
+ * @author lvguofei; Codex (M1/M3 updates)
  * @date 2026-08-11
  * @ingroup AnalyzeView
  */
@@ -226,7 +226,8 @@ bool AIDiagnosticController::_missionProposalAllowed(const QString &question) co
     // A planning request can mention takeoff while describing a route that does not exist yet.
     static const QRegularExpression PLANNING(
         QStringLiteral("生成|绘制|画.*(?:航线|航点|路线)|规划|草稿|新增|添加|删除|修改|改成|改为|"
-                       "经纬度|纬度|经度|坐标|起飞高度|\\b(?:create|generate|draw|plan|draft|edit|update|"
+                       "经纬度|纬度|经度|坐标|起飞高度|\\bplan\\s+(?:a|an|the|my|our|this)\\b|"
+                       "\\b(?:create|generate|draw|planning|draft|edit|update|"
                        "waypoints?|latitude|longitude|coordinates?)\\b"),
         QRegularExpression::CaseInsensitiveOption);
     return !text.isEmpty() && !EXCLUDED.match(text).hasMatch() && !PLANNING.match(text).hasMatch() &&

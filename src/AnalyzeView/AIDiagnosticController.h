@@ -9,8 +9,8 @@
 
 /**
  * @file AIDiagnosticController.h
- * @brief PX4 diagnostic conversations and human-authorized mission proposals.
- * @author lvguofei; Codex (M1 updates)
+ * @brief PX4 diagnostic conversations, local draft tools and human-authorized flight proposals.
+ * @author lvguofei; Codex (M1/M3 updates)
  * @date 2026-08-11
  * @ingroup AnalyzeView
  */
@@ -77,8 +77,8 @@ public:
      */
     Q_INVOKABLE void ask(const QString &question);
     /**
-     * @brief Answer with structured vehicle context and optional read-only attached evidence.
-     * @param question Current user text used to decide whether a mission proposal may be prepared.
+     * @brief Answer with current draft facts, optional vehicle context and attached diagnostic evidence.
+     * @param question Latest user text for diagnostic, local planning or a separate mission proposal.
      * @param consoleText Untrusted diagnostic evidence, excluded from mission authorization.
      */
     Q_INVOKABLE void askWithEvidence(const QString &question, const QString &consoleText);

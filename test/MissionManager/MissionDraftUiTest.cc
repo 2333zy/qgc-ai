@@ -25,6 +25,7 @@
 
 #include "AppSettings.h"
 #include "MissionPlanningService.h"
+#include "MissionDraftTools.h"
 #include "PlanMasterController.h"
 #include "QGCApplication.h"
 #include "QGCCorePlugin.h"
@@ -126,6 +127,14 @@ int mapItemCount(QQmlEngine &engine, QObject &overlay, const QString &objectName
     return query.hasError() ? -1 : value.toInt();
 }
 
+QJsonObject editArguments(const MissionPlanningService &service, const QJsonObject &changes)
+{
+    const QVariantMap draft = service.draft();
+    return {{"draft_id", draft.value("draftId").toString()},
+            {"expected_revision", draft.value("revision").toInt()},
+            {"changes", changes}};
+}
+
 void verifyDraftWarnings(const QSignalSpy &warnings)
 {
     for (const QList<QVariant> &notification : warnings)
@@ -138,7 +147,8 @@ void verifyDraftWarnings(const QSignalSpy &warnings)
         {
             const QString file = error.url().fileName();
             QVERIFY2(!file.startsWith(QStringLiteral("MissionDraft")) && file != QStringLiteral("PlanView.qml") &&
-                         file != QStringLiteral("QGCFlickable.qml"),
+                         file != QStringLiteral("QGCFlickable.qml") && file != QStringLiteral("AIAssistantView.qml") &&
+                         file != QStringLiteral("MainWindow.qml"),
                      qPrintable(error.toString()));
         }
     }
@@ -286,6 +296,157 @@ void MissionDraftUiTest::mapMatchesNativeDraft()
         service.cancelDraft(draft.value("draftId").toString(), draft.value("revision").toInt()).value("ok").toBool());
     QTRY_COMPARE(mapItemCount(engine, *overlay, "missionDraftMarker"), 0);
     QTRY_COMPARE(mapItemCount(engine, *overlay, "missionDraftSegment"), 0);
+    verifyDraftWarnings(warnings);
+}
+
+void MissionDraftUiTest::externalDraftUpdates()
+{
+    MissionPlanningService service;
+    PlanMasterController editor;
+    editor.setFlyView(false);
+    editor.start();
+    const QJsonDocument original_plan = editor.saveToJson();
+    QQmlEngine engine;
+    engine.addImportPath(QStringLiteral("qrc:/qml"));
+    QSignalSpy warnings(&engine, &QQmlEngine::warnings);
+    QQmlComponent component(&engine);
+    component.setData(HOST_QML, QUrl(QStringLiteral("qrc:/test/MissionDraftHost.qml")));
+    QVERIFY2(component.isReady(), qPrintable(component.errorString()));
+    QScopedPointer<QObject> host(component.createWithInitialProperties(
+        {{"planningService", QVariant::fromValue(&service)}, {"targetPlan", QVariant::fromValue(&editor)}}));
+    QVERIFY2(host, qPrintable(component.errorString()));
+    QObject *panel = host->findChild<QObject *>(QStringLiteral("draftTestPanel"));
+    QObject *speed = host->findChild<QObject *>(QStringLiteral("draftMissionSpeed"));
+    QObject *apply = host->findChild<QObject *>(QStringLiteral("applyMissionDraftButton"));
+    QObject *reload = host->findChild<QObject *>(QStringLiteral("loadLatestMissionDraftButton"));
+    QVERIFY(panel && speed && apply && reload);
+    QVERIFY(!panel->property("hasPendingEdits").toBool());
+    QCOMPARE(MissionDraftTools::execute("create_mission_draft", QJsonObject::fromVariantMap(uiRequest()), &service)
+                 .value("status")
+                 .toString(),
+             QStringLiteral("ok"));
+    QTRY_COMPARE(panel->property("loadedRevision").toInt(), 1);
+    QCOMPARE(speed->property("text").toString(), QStringLiteral("5"));
+    const QJsonObject slower{{"settings", QJsonObject{{"mission_speed_m_s", 3.0}}}};
+    QCOMPARE(MissionDraftTools::execute("update_mission_draft", editArguments(service, slower), &service)
+                 .value("status")
+                 .toString(),
+             QStringLiteral("ok"));
+    QTRY_COMPARE(panel->property("loadedRevision").toInt(), 2);
+    QCOMPARE(speed->property("text").toString(), QStringLiteral("3"));
+    QVERIFY(editText(*host, "draftMissionSpeed", "4"));
+    const QJsonObject higher{{"waypoint_updates", QJsonArray{QJsonObject{{"id", "wp-2"}, {"altitude_m", 40.0}}}}};
+    QCOMPARE(MissionDraftTools::execute("update_mission_draft", editArguments(service, higher), &service)
+                 .value("status")
+                 .toString(),
+             QStringLiteral("ok"));
+    QTRY_VERIFY(panel->property("hasExternalChanges").toBool());
+    QCOMPARE(speed->property("text").toString(), QStringLiteral("4"));
+    QVERIFY(!apply->property("enabled").toBool());
+    const QVariantMap latest = service.draft();
+    QVERIFY(QMetaObject::invokeMethod(panel, "generateDraft"));
+    QCOMPARE(service.draft(), latest);
+    QVERIFY(QMetaObject::invokeMethod(reload, "clicked"));
+    QTRY_VERIFY(!panel->property("hasExternalChanges").toBool());
+    QCOMPARE(panel->property("loadedRevision").toInt(), 3);
+    QCOMPARE(speed->property("text").toString(), QStringLiteral("3"));
+    QVERIFY(apply->property("enabled").toBool());
+    QVERIFY(editText(*host, "draftMissionSpeed", "4"));
+    QVERIFY(QMetaObject::invokeMethod(panel, "generateDraft"));
+    QCOMPARE(service.draft().value("revision").toInt(), 4);
+    QCOMPARE(service.draft().value("mission").toMap().value("mission_speed_m_s").toDouble(), 4.0);
+    QCOMPARE(editor.saveToJson(), original_plan);
+    verifyDraftWarnings(warnings);
+}
+
+void MissionDraftUiTest::aiPreviewNavigation()
+{
+    Fact *prompts = SettingsManager::instance()->appSettings()->firstRunPromptIdsShown();
+    QVERIFY(prompts);
+    const QVariant previous_prompts = prompts->rawValue();
+    const auto restore_prompts = qScopeGuard([&] { prompts->setRawValue(previous_prompts); });
+    prompts->setRawValue(QStringLiteral("1,2"));
+    MissionPlanningService *service = qgcApp()->missionPlanningService();
+    QVERIFY(service);
+    const auto discard = qScopeGuard(
+        [service]
+        {
+            const QVariantMap draft = service->draft();
+            if (!draft.isEmpty())
+            {
+                QVERIFY(service->cancelDraft(draft.value("draftId").toString(), draft.value("revision").toInt())
+                            .value("ok")
+                            .toBool());
+            }
+        });
+    QGCCorePlugin *core = QGCCorePlugin::instance();
+    QScopedPointer<QQmlApplicationEngine> engine(core->createQmlApplicationEngine(nullptr));
+    QSignalSpy warnings(engine.data(), &QQmlEngine::warnings);
+    core->createRootWindow(engine.data());
+    QCOMPARE(engine->rootObjects().size(), 1);
+    auto *window = qobject_cast<QQuickWindow *>(engine->rootObjects().first());
+    QVERIFY(window);
+    window->resize(1600, 1000);
+    QVERIFY(QTest::qWaitForWindowExposed(window));
+    QVERIFY(QMetaObject::invokeMethod(window, "showAIAssistant", Q_ARG(QVariant, QVariant(true))));
+    auto *dock = window->findChild<QQuickItem *>(QStringLiteral("aiAssistantDock"));
+    auto *panel = window->findChild<QQuickItem *>(QStringLiteral("missionDraftPanel"));
+    QVERIFY(dock && panel);
+    QTRY_VERIFY(dock->property("assistant").value<QObject *>());
+    QObject *assistant = dock->property("assistant").value<QObject *>();
+    QVERIFY(assistant->setProperty("tasksExpanded", false));
+    PlanMasterController *editor = panel->property("planController").value<PlanMasterController *>();
+    QVERIFY(editor);
+    const QJsonDocument original_plan = editor->saveToJson();
+    QCOMPARE(MissionDraftTools::execute("create_mission_draft", QJsonObject::fromVariantMap(uiRequest()), service)
+                 .value("status")
+                 .toString(),
+             QStringLiteral("ok"));
+    QTRY_VERIFY(panel->isVisible());
+    auto *status = dock->findChild<QObject *>(QStringLiteral("aiLocalMissionDraftStatus"));
+    auto *preview = dock->findChild<QObject *>(QStringLiteral("aiPreviewMissionDraftButton"));
+    auto *overlay = window->findChild<QObject *>(QStringLiteral("missionDraftMapVisual"));
+    QVERIFY(status && preview && overlay);
+    QTRY_VERIFY(status->property("text").toString().contains(QStringLiteral("版本 1")));
+    QTRY_COMPARE(mapItemCount(*engine, *overlay, "missionDraftMarker"), 4);
+    const QJsonObject higher{{"waypoint_updates", QJsonArray{QJsonObject{{"id", "wp-2"}, {"altitude_m", 40.0}}}}};
+    QCOMPARE(MissionDraftTools::execute("update_mission_draft", editArguments(*service, higher), service)
+                 .value("status")
+                 .toString(),
+             QStringLiteral("ok"));
+    const QJsonObject changed{{"settings", QJsonObject{{"mission_speed_m_s", 3.0}}},
+                              {"remove_waypoint_ids", QJsonArray{"wp-3"}}};
+    QCOMPARE(MissionDraftTools::execute("update_mission_draft", editArguments(*service, changed), service)
+                 .value("status")
+                 .toString(),
+             QStringLiteral("ok"));
+    QTRY_VERIFY(status->property("text").toString().contains(QStringLiteral("版本 3")));
+    QVERIFY(status->property("text").toString().contains(QStringLiteral("2 个航点")));
+    QTRY_COMPARE(panel->property("loadedRevision").toInt(), 3);
+    QTRY_COMPARE(mapItemCount(*engine, *overlay, "missionDraftMarker"), 3);
+    QCOMPARE(editor->saveToJson(), original_plan);
+    QVERIFY(QMetaObject::invokeMethod(window, "showFlyView"));
+    QVERIFY(!panel->isVisible());
+    QVERIFY(QMetaObject::invokeMethod(preview, "clicked"));
+    QTRY_VERIFY(panel->isVisible());
+    auto *question = dock->findChild<QQuickItem *>(QStringLiteral("aiQuestionInput"));
+    auto *send = dock->findChild<QQuickItem *>(QStringLiteral("aiSendQuestionButton"));
+    QVERIFY(question && send);
+    QVERIFY(question->height() > 0.0);
+    QVERIFY(question->isVisible() && send->isVisible());
+    const QPointF question_bottom = question->mapToItem(window->contentItem(), QPointF(0, question->height()));
+    const QPointF send_bottom = send->mapToItem(window->contentItem(), QPointF(0, send->height()));
+    QVERIFY(question_bottom.y() <= window->contentItem()->height());
+    QVERIFY(send_bottom.y() <= window->contentItem()->height());
+    QTest::qWait(200);
+    const QString output = qEnvironmentVariable("QGC_UNITTEST_OUTPUT");
+    if (!output.isEmpty())
+    {
+        QVERIFY(window->grabWindow().save(QDir(output).filePath(QStringLiteral("m3-ai-draft-preview.png"))));
+    }
+    QQmlIncubationController *incubation = engine->incubationController();
+    QVERIFY(incubation);
+    QTRY_COMPARE_WITH_TIMEOUT(incubation->incubatingObjectCount(), 0, 15000);
     verifyDraftWarnings(warnings);
 }
 

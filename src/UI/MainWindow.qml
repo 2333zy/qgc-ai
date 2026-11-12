@@ -7,6 +7,14 @@
  *
  ****************************************************************************/
 
+/**
+ * @file MainWindow.qml
+ * @brief Native workspace with local mission draft preview navigation.
+ * @author QGroundControl contributors; Codex (M3 additions)
+ * @date 2026-11-12 (M3 additions)
+ * @ingroup UI
+ */
+
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Dialogs
@@ -118,6 +126,23 @@ ApplicationWindow {
     function showPlanView() {
         flyView.visible = false
         planView.visible = true
+    }
+
+    function showMissionDraft() {
+        if (!QGroundControl.missionPlanningService.hasDraft || !allowViewSwitch()) {
+            return
+        }
+        closeIndicatorDrawer()
+        toolDrawer.visible = false
+        showPlanView()
+        planView.showMissionDraft()
+    }
+
+    Connections {
+        target: QGroundControl.missionPlanningService
+        function onPreviewRequested() {
+            mainWindow.showMissionDraft()
+        }
     }
 
     function showFlyView() {

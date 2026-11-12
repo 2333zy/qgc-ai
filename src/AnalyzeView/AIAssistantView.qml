@@ -9,8 +9,8 @@
 
 /**
  * @file AIAssistantView.qml
- * @brief Retained AI conversation and application-owned flight task panels.
- * @author Codex (M1 updates)
+ * @brief Retained AI conversations, local draft facts and application-owned flight tasks.
+ * @author Codex (M1/M3 updates)
  * @date 2026-11-11
  * @ingroup AnalyzeView
  */
@@ -28,6 +28,7 @@ Item {
     id: root
     property bool compactMode: false
     property bool tasksExpanded: true
+    readonly property var localDraft: QGroundControl.missionPlanningService.draft
 
     QGCPalette {
         id: qgcPal
@@ -42,7 +43,8 @@ Item {
         anchors.fill: parent
         spacing: ScreenTools.defaultFontPixelHeight * 0.5
 
-        readonly property string _initialTranscript: qsTr("可询问 PX4 状态，或提供 WGS84 经纬度、高度和速度，让 AI 生成本地航线草稿。草稿应用、上传和起飞均需人工操作。")
+        readonly property string _initialTranscript:
+            qsTr("可询问 PX4 状态，或提供 WGS84 经纬度、高度和速度，让 AI 生成本地航线草稿。草稿应用、上传和起飞均需人工操作。")
         property bool _transcriptStarted: false
         property bool _answerStreaming:   false
 
@@ -184,6 +186,48 @@ Item {
             }
         }
 
+        Rectangle {
+            objectName: "aiLocalMissionDraftCard"
+            visible: QGroundControl.missionPlanningService.hasDraft
+            Layout.fillWidth: true
+            implicitHeight: draftCardContent.implicitHeight + ScreenTools.defaultFontPixelHeight
+            color: qgcPal.windowShade
+            border.color: qgcPal.buttonHighlight
+            radius: 3
+
+            ColumnLayout {
+                id: draftCardContent
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.top: parent.top
+                anchors.margins: ScreenTools.defaultFontPixelHeight * 0.5
+                spacing: ScreenTools.defaultFontPixelHeight * 0.25
+                QGCLabel {
+                    objectName: "aiLocalMissionDraftStatus"
+                    Layout.fillWidth: true
+                    text: qsTr("本地草稿 · 版本 %1 · %2 个航点")
+                        .arg(root.localDraft.revision || 0)
+                        .arg(root.localDraft.mission ? root.localDraft.mission.waypoints.length : 0)
+                    textFormat: Text.PlainText
+                    wrapMode: Text.WordWrap
+                    font.bold: true
+                }
+                QGCLabel {
+                    Layout.fillWidth: true
+                    text: root.localDraft.hasUnappliedRequirements
+                        ? qsTr("返航高度要求待处理；当前草稿只能预览。")
+                        : qsTr("请查看地图并人工应用到规划，随后使用原有上传入口。")
+                    wrapMode: Text.WordWrap
+                }
+                QGCButton {
+                    objectName: "aiPreviewMissionDraftButton"
+                    text: qsTr("查看草稿 / 地图")
+                    Layout.fillWidth: true
+                    onClicked: QGroundControl.missionPlanningService.requestPreview()
+                }
+            }
+        }
+
         QGCFlickable {
             Layout.fillWidth: true
             visible: !root.compactMode || root.tasksExpanded
@@ -220,8 +264,7 @@ Item {
         QGCLabel {
             Layout.fillWidth: true
             visible:          !aiController.configured
-            text: qsTranslate("AIDiagnosticPage", "Say 我要飞当前这条航线 to view local route facts and a Take off button. "
-                + "Configure an AI endpoint and model for natural-language explanations and diagnosis.")
+            text: qsTr("请配置支持工具调用的 AI 接口和模型，以使用自然语言规划和诊断。已有航线也可使用本地说明和人工起飞确认。")
             color:            qgcPal.warningText
             wrapMode:         Text.WordWrap
         }
@@ -229,7 +272,7 @@ Item {
         QGCLabel {
             Layout.fillWidth: true
             visible:          aiController.busy
-            text:             aiController.pendingActionAvailable ? qsTranslate("AIDiagnosticPage", "Waiting for tool confirmation…") : qsTranslate("AIDiagnosticPage", "Running read-only diagnosis…")
+            text: aiController.pendingActionAvailable ? qsTr("等待工具确认…") : qsTr("AI 正在处理请求…")
             wrapMode:         Text.WordWrap
         }
 
@@ -298,6 +341,7 @@ Item {
             id:                transcriptFlickable
             Layout.fillWidth:  true
             Layout.fillHeight: true
+            Layout.minimumHeight: 0
             contentWidth:      transcript.width
             contentHeight:     transcript.height
             clip:              true
@@ -390,6 +434,7 @@ Item {
                 id:                     questionInput
                 objectName:             "aiQuestionInput"
                 Layout.fillWidth:       true
+                Layout.minimumHeight:   ScreenTools.implicitTextFieldHeight
                 Layout.preferredHeight: Math.min(ScreenTools.implicitTextFieldHeight * 3,
                                                  Math.max(ScreenTools.implicitTextFieldHeight,
                                                           contentHeight + topPadding + bottomPadding))
@@ -415,6 +460,7 @@ Item {
             }
 
             QGCButton {
+                objectName: "aiSendQuestionButton"
                 text:      qsTranslate("AIDiagnosticPage", "Ask")
                 visible:   !aiController.busy
                 enabled: (aiController.configured || aiController.isMissionExecutionRequest(questionInput.text))

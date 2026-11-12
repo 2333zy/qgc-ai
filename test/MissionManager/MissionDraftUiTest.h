@@ -18,4 +18,6 @@ class MissionDraftUiTest : public UnitTest
     void pendingRequirementsAndApplySignal();
     void mapMatchesNativeDraft();
     void mainWindowApplication();
+    void externalDraftUpdates();
+    void aiPreviewNavigation();
 };

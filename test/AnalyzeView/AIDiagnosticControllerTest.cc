@@ -35,6 +35,7 @@
 #include "FlightTaskService.h"
 #include "HealthAndArmingCheckReport.h"
 #include "MissionDraftTools.h"
+#include "MissionManager.h"
 #include "MissionPlanningService.h"
 #include "PX4DiagnosticEvidence.h"
 #include "PX4DiagnosticProvider.h"
@@ -132,6 +133,74 @@ QJsonObject toolCall(const QString &name, const QJsonObject &arguments = QJsonOb
             {QStringLiteral("arguments"), QString::fromUtf8(QJsonDocument(arguments).toJson(QJsonDocument::Compact))}
         }}
     };
+}
+
+QJsonObject draftRequest()
+{
+    return {{"coordinate_frame", "WGS84"},
+            {"altitude_reference", "relative_home"},
+            {"origin", "explicit"},
+            {"origin_coordinate",
+             QJsonObject{{"latitude", 47.397742}, {"longitude", 8.545594}, {"altitude_amsl_m", 488.0}}},
+            {"takeoff_altitude_m", 30.0},
+            {"default_altitude_m", 30.0},
+            {"mission_speed_m_s", 5.0},
+            {"waypoints", QJsonArray{QJsonObject{{"name", "A"}, {"latitude", 47.3978}, {"longitude", 8.5461}},
+                                     QJsonObject{{"name", "B"}, {"latitude", 47.3980}, {"longitude", 8.5465}},
+                                     QJsonObject{{"name", "C"}, {"latitude", 47.3976}, {"longitude", 8.5468}}}},
+            {"end_action", "return_to_launch"}};
+}
+
+QJsonObject draftEdit(const MissionPlanningService &service, const QJsonObject &changes)
+{
+    const QVariantMap draft = service.draft();
+    return {{"draft_id", draft.value("draftId").toString()},
+            {"expected_revision", draft.value("revision").toInt()},
+            {"changes", changes}};
+}
+
+void clearDraft(MissionPlanningService *service)
+{
+    if (!service)
+    {
+        return;
+    }
+    const QVariantMap draft = service->draft();
+    if (!draft.isEmpty())
+    {
+        const QVariantMap result =
+            service->cancelDraft(draft.value("draftId").toString(), draft.value("revision").toInt());
+        QVERIFY(result.value("ok").toBool());
+    }
+}
+
+QList<QJsonObject> draftRound(AIDiagnosticController &controller, const QString &question, const QString &tool,
+                              const QJsonObject &arguments)
+{
+    LocalAIEndpoint endpoint({completion(QJsonObject{{"tool_calls", QJsonArray{toolCall(tool, arguments)}}}),
+                              completion(QJsonObject{{"content", "请在地图核对本地草稿，应用、上传仍需人工操作。"}})});
+    if (!endpoint.isListening())
+    {
+        return {};
+    }
+    QSignalSpy answers(&controller, &AIDiagnosticController::answerReady);
+    QSignalSpy failures(&controller, &AIDiagnosticController::requestFailed);
+    controller.ask(question);
+    if (answers.isEmpty() && !answers.wait(5000))
+    {
+        return {};
+    }
+    return failures.isEmpty() ? endpoint.requests : QList<QJsonObject>{};
+}
+
+QJsonObject lastToolOutcome(const QJsonObject &request)
+{
+    const QJsonArray messages = request.value("messages").toArray();
+    if (messages.isEmpty())
+    {
+        return {};
+    }
+    return QJsonDocument::fromJson(messages.last().toObject().value("content").toString().toUtf8()).object();
 }
 
 QJsonObject externalVision(const QJsonObject &evidence)
@@ -252,6 +321,169 @@ void AIDiagnosticControllerTest::_offlineDraftConversation()
     QCOMPARE(outcome.value("data").toObject().value("draft").toObject(), QJsonObject::fromVariantMap(service->draft()));
     QVERIFY(!outcome.contains("vehicleId"));
     QCOMPARE(qgcApp()->flightTaskService()->missionExecution(), original_execution);
+}
+
+void AIDiagnosticControllerTest::_draftMultiTurnConversation()
+{
+    MissionPlanningService *service = qgcApp()->missionPlanningService();
+    QVERIFY(service);
+    clearDraft(service);
+    const auto cleanup = qScopeGuard([service] { clearDraft(service); });
+    AIDiagnosticController controller;
+    QSignalSpy previews(service, &MissionPlanningService::previewRequested);
+    const QList<QJsonObject> created =
+        draftRound(controller, QStringLiteral("按这些WGS84坐标生成航线草稿"), "create_mission_draft", draftRequest());
+    QCOMPARE(created.size(), 2);
+    QCOMPARE(lastToolOutcome(created.last()).value("status").toString(), QStringLiteral("ok"));
+    const QString id = service->draft().value("draftId").toString();
+    const QJsonObject first = QJsonObject::fromVariantMap(service->draft());
+    const QJsonObject higher{{"waypoint_updates", QJsonArray{QJsonObject{{"id", "wp-2"}, {"altitude_m", 40.0}}}}};
+    const QList<QJsonObject> edited = draftRound(controller, QStringLiteral("把B点的高度改成相对Home 40米"),
+                                                 "update_mission_draft", draftEdit(*service, higher));
+    QCOMPARE(edited.size(), 2);
+    QCOMPARE(lastToolOutcome(edited.last()).value("status").toString(), QStringLiteral("ok"));
+    const QJsonArray second_messages = edited.first().value("messages").toArray();
+    QVERIFY(!second_messages.isEmpty());
+    const QString second_context = second_messages.last().toObject().value("content").toString();
+    QVERIFY(second_context.contains(QString::fromUtf8(QJsonDocument(first).toJson(QJsonDocument::Compact))));
+    const QJsonObject second = QJsonObject::fromVariantMap(service->draft());
+    const QJsonObject changes{{"settings", QJsonObject{{"mission_speed_m_s", 3.0}}},
+                              {"remove_waypoint_ids", QJsonArray{"wp-3"}}};
+    const QList<QJsonObject> final = draftRound(controller, QStringLiteral("删除C点，任务速度改为3米每秒"),
+                                                "update_mission_draft", draftEdit(*service, changes));
+    QCOMPARE(final.size(), 2);
+    const QJsonArray third_messages = final.first().value("messages").toArray();
+    QVERIFY(third_messages.size() >= 6);
+    QVERIFY(third_messages.last().toObject().value("content").toString().contains(
+        QString::fromUtf8(QJsonDocument(second).toJson(QJsonDocument::Compact))));
+    const QJsonObject actual = lastToolOutcome(final.last()).value("data").toObject().value("draft").toObject();
+    QCOMPARE(actual, QJsonObject::fromVariantMap(service->draft()));
+    QCOMPARE(actual.value("draftId").toString(), id);
+    QCOMPARE(actual.value("revision").toInt(), 3);
+    const QJsonObject mission = actual.value("mission").toObject();
+    const QJsonArray points = mission.value("waypoints").toArray();
+    QCOMPARE(points.size(), 2);
+    QCOMPARE(points.last().toObject().value("id").toString(), QStringLiteral("wp-2"));
+    QCOMPARE(points.last().toObject().value("altitude_m").toDouble(), 40.0);
+    QCOMPARE(mission.value("mission_speed_m_s").toDouble(), 3.0);
+    QCOMPARE(previews.count(), 3);
+}
+
+void AIDiagnosticControllerTest::_draftConflictRecovery()
+{
+    MissionPlanningService *service = qgcApp()->missionPlanningService();
+    QVERIFY(service);
+    clearDraft(service);
+    const auto cleanup = qScopeGuard([service] { clearDraft(service); });
+    QVERIFY(service->createDraft(draftRequest().toVariantMap()).value("ok").toBool());
+    const QJsonObject stale = draftEdit(*service, {{"settings", QJsonObject{{"mission_speed_m_s", 3.0}}}});
+    QJsonObject intervening = draftRequest();
+    intervening.insert("takeoff_altitude_m", 45.0);
+    const QVariantMap original = service->draft();
+    QVERIFY(service->replaceDraft(original.value("draftId").toString(), 1, intervening.toVariantMap())
+                .value("ok")
+                .toBool());
+    const QJsonObject latest = draftEdit(*service, {{"settings", QJsonObject{{"mission_speed_m_s", 3.0}}}});
+    LocalAIEndpoint endpoint(
+        {completion(QJsonObject{{"tool_calls", QJsonArray{toolCall("update_mission_draft", stale)}}}),
+         completion(QJsonObject{{"tool_calls", QJsonArray{toolCall("get_mission_draft", {}, "call_2")}}}),
+         completion(QJsonObject{{"tool_calls", QJsonArray{toolCall("update_mission_draft", latest, "call_3")}}}),
+         completion(QJsonObject{{"content", "已基于最新版本修改速度，起飞高度仍为45米。"}})});
+    QVERIFY(endpoint.isListening());
+    AIDiagnosticController controller;
+    QSignalSpy answers(&controller, &AIDiagnosticController::answerReady);
+    QSignalSpy failures(&controller, &AIDiagnosticController::requestFailed);
+    controller.ask(QStringLiteral("把草稿速度改成3米每秒"));
+    QTRY_COMPARE_WITH_TIMEOUT(answers.count(), 1, 5000);
+    QVERIFY(failures.isEmpty());
+    QCOMPARE(endpoint.requests.size(), 4);
+    QCOMPARE(lastToolOutcome(endpoint.requests.at(1)).value("status").toString(), QStringLiteral("version_conflict"));
+    QCOMPARE(lastToolOutcome(endpoint.requests.at(2))
+                 .value("data")
+                 .toObject()
+                 .value("draft")
+                 .toObject()
+                 .value("revision")
+                 .toInt(),
+             2);
+    QCOMPARE(lastToolOutcome(endpoint.requests.last()).value("status").toString(), QStringLiteral("ok"));
+    const QVariantMap mission = service->draft().value("mission").toMap();
+    QCOMPARE(mission.value("takeoff_altitude_m").toDouble(), 45.0);
+    QCOMPARE(mission.value("mission_speed_m_s").toDouble(), 3.0);
+    QCOMPARE(service->draft().value("revision").toInt(), 3);
+}
+
+void AIDiagnosticControllerTest::_planningToolsDoNotCommandAircraft()
+{
+    _connectMockLink();
+    QVERIFY(_provideReadyMission());
+    MissionPlanningService *service = qgcApp()->missionPlanningService();
+    QVERIFY(service);
+    clearDraft(service);
+    const auto cleanup = qScopeGuard([service] { clearDraft(service); });
+    MissionManager *manager = _vehicle->missionManager();
+    QVERIFY(manager);
+    QSignalSpy uploads(manager, &MissionManager::sendComplete);
+    const qsizetype uploaded_items = manager->missionItems().size();
+    const QVariantMap execution = qgcApp()->flightTaskService()->missionExecution();
+    LocalAIEndpoint endpoint(
+        {completion(QJsonObject{
+             {"tool_calls",
+              QJsonArray{toolCall("create_mission_draft", draftRequest()),
+                         toolCall("prepare_mission_execution", {}, "call_2"), toolCall("upload_mission", {}, "call_3"),
+                         toolCall("start_mission", {}, "call_4"), toolCall("apply_to_plan", {}, "call_5")}}}),
+         completion(QJsonObject{{"content", "仅已生成本地草稿。"}})});
+    QVERIFY(endpoint.isListening());
+    AIDiagnosticController controller;
+    QSignalSpy answers(&controller, &AIDiagnosticController::answerReady);
+    controller.ask(QStringLiteral("帮我生成航线，起飞高度30米"));
+    QTRY_COMPARE_WITH_TIMEOUT(answers.count(), 1, 5000);
+    QVERIFY(service->hasDraft());
+    QCOMPARE(endpoint.requests.size(), 2);
+    const QJsonArray messages = endpoint.requests.last().value("messages").toArray();
+    int results = 0;
+    for (const QJsonValue &value : messages)
+    {
+        const QJsonObject message = value.toObject();
+        if (message.value("role").toString() != "tool")
+        {
+            continue;
+        }
+        const QJsonObject result = QJsonDocument::fromJson(message.value("content").toString().toUtf8()).object();
+        QCOMPARE(result.value("status").toString(), results++ == 0 ? QStringLiteral("ok") : QStringLiteral("rejected"));
+    }
+    QCOMPARE(results, 5);
+    QCOMPARE(qgcApp()->flightTaskService()->missionExecution(), execution);
+    QCOMPARE(uploads.count(), 0);
+    QCOMPARE(manager->missionItems().size(), uploaded_items);
+    QCOMPARE(_mockLink->receivedMavCommandCount(MAV_CMD_COMPONENT_ARM_DISARM), 0);
+    QCOMPARE(_mockLink->receivedMavCommandCount(MAV_CMD_DO_SET_MODE), 0);
+    QCOMPARE(_mockLink->receivedMavCommandCount(MAV_CMD_NAV_TAKEOFF), 0);
+    QVERIFY(!_vehicle->armed());
+}
+
+void AIDiagnosticControllerTest::_modelFailurePreservesDraft()
+{
+    MissionPlanningService *service = qgcApp()->missionPlanningService();
+    QVERIFY(service);
+    clearDraft(service);
+    const auto cleanup = qScopeGuard([service] { clearDraft(service); });
+    LocalAIEndpoint endpoint(
+        {completion(QJsonObject{{"tool_calls", QJsonArray{toolCall("create_mission_draft", draftRequest())}}}),
+         QJsonObject{}});
+    QVERIFY(endpoint.isListening());
+    AIDiagnosticController controller;
+    QSignalSpy failures(&controller, &AIDiagnosticController::requestFailed);
+    QSignalSpy previews(service, &MissionPlanningService::previewRequested);
+    controller.ask(QStringLiteral("按这些WGS84坐标绘制草稿"));
+    QTRY_COMPARE_WITH_TIMEOUT(failures.count(), 1, 5000);
+    QVERIFY(service->hasDraft());
+    QCOMPARE(service->draft().value("revision").toInt(), 1);
+    QCOMPARE(previews.count(), 1);
+    QVERIFY(!controller.busy());
+    const QVariantMap draft = service->draft();
+    controller.clearConversation();
+    QCOMPARE(service->draft(), draft);
 }
 
 void AIDiagnosticControllerTest::_vehicleStatusUnavailable_test()
@@ -1030,6 +1262,8 @@ void AIDiagnosticControllerTest::_missionIntent_data()
     QTest::newRow("planning-takeoff") << QStringLiteral("帮我生成航线，起飞高度30米") << false;
     QTest::newRow("planning-fly") << QStringLiteral("我要飞到A点，坐标纬度47.4经度8.5，画一条航线") << false;
     QTest::newRow("planning-english") << QStringLiteral("Plan a flight to latitude 47.4 longitude 8.5") << false;
+    QTest::newRow("planning-without-coordinates") << QStringLiteral("Please plan a flight mission") << false;
+    QTest::newRow("execute-flight-plan") << QStringLiteral("Execute the uploaded flight plan") << true;
 }
 
 void AIDiagnosticControllerTest::_missionIntent()

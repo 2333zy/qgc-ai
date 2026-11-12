@@ -50,6 +50,10 @@ private slots:
     void _streamingDeltaAssembly_test();
     void _toolArgumentValidation_test();
     void _offlineDraftConversation();
+    void _draftMultiTurnConversation();
+    void _draftConflictRecovery();
+    void _planningToolsDoNotCommandAircraft();
+    void _modelFailurePreservesDraft();
     void _vehicleStatusTopic_test();
     void _vehicleStatusUnavailable_test();
     void _factGroupAvailability_test();

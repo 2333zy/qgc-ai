@@ -398,9 +398,14 @@ QJsonObject MissionDraftTools::execute(const QString &name, const QJsonObject &a
     const QVariantMap outcome = name == "update_mission_draft" ? updateDraft(arguments, *service)
                                                                : service->createDraft(arguments.toVariantMap());
     const bool is_ok = outcome.value("ok").toBool();
+    const bool is_changed = is_ok && previous != service->draft();
+    if (is_changed)
+    {
+        service->requestPreview();
+    }
     QJsonObject data = snapshot(service);
     data.insert("ok", is_ok);
-    data.insert("changed", is_ok && previous != service->draft());
+    data.insert("changed", is_changed);
     data.insert("errors", QJsonArray::fromVariantList(outcome.value("errors").toList()));
     const QJsonArray errors = data.value("errors").toArray();
     const bool is_conflict =
