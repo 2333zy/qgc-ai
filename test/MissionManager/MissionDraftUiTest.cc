@@ -523,6 +523,85 @@ void MissionDraftUiTest::aiPreviewNavigation()
     verifyDraftWarnings(warnings);
 }
 
+void MissionDraftUiTest::returnSettingConfirmation()
+{
+    _connectMockLink();
+    Fact *prompts = SettingsManager::instance()->appSettings()->firstRunPromptIdsShown();
+    const QVariant previous_prompts = prompts->rawValue();
+    const auto restore_prompts = qScopeGuard([&]() { prompts->setRawValue(previous_prompts); });
+    prompts->setRawValue(QStringLiteral("1,2"));
+    MissionPlanningService *service = qgcApp()->missionPlanningService();
+    QVERIFY(service);
+    QVariantMap input = uiRequest();
+    input.insert("requested_return_altitude_m", 10.0);
+    QVERIFY(service->createDraft(input).value("ok").toBool());
+    const auto discard = qScopeGuard(
+        [&]()
+        {
+            const QVariantMap draft = service->draft();
+            if (!draft.isEmpty())
+            {
+                service->cancelDraft(draft.value("draftId").toString(), draft.value("revision").toInt());
+            }
+        });
+    QGCCorePlugin *core = QGCCorePlugin::instance();
+    QScopedPointer<QQmlApplicationEngine> engine(core->createQmlApplicationEngine(nullptr));
+    QSignalSpy warnings(engine.data(), &QQmlEngine::warnings);
+    core->createRootWindow(engine.data());
+    QCOMPARE(engine->rootObjects().size(), 1);
+    auto *window = qobject_cast<QQuickWindow *>(engine->rootObjects().first());
+    QVERIFY(window);
+    window->resize(1600, 1000);
+    QVERIFY(QTest::qWaitForWindowExposed(window));
+    QVERIFY(QMetaObject::invokeMethod(window, "showPlanView"));
+    auto *panel = window->findChild<QQuickItem *>(QStringLiteral("missionDraftPanel"));
+    QVERIFY(panel);
+    auto *open = window->findChild<QObject *>(QStringLiteral("openMissionDraftButton"));
+    QVERIFY(open);
+    QVERIFY(QMetaObject::invokeMethod(open, "clicked"));
+    QTRY_VERIFY(panel->isVisible());
+    auto *prepare = panel->findChild<QObject *>(QStringLiteral("prepareReturnSettingButton"));
+    auto *upload = panel->findChild<QObject *>(QStringLiteral("uploadMissionDraftButton"));
+    QVERIFY(prepare && upload);
+    QTRY_VERIFY(prepare->property("enabled").toBool());
+    QVERIFY(!upload->property("enabled").toBool());
+    QObject *scroll = panel->findChild<QObject *>(QStringLiteral("missionDraftInputScroll"));
+    QVERIFY(scroll);
+    QVERIFY(scroll->setProperty("contentY",
+                                scroll->property("contentHeight").toDouble() - scroll->property("height").toDouble()));
+    QVERIFY(QMetaObject::invokeMethod(prepare, "clicked"));
+    QTRY_VERIFY(window->findChild<QObject *>(QStringLiteral("missionReturnConfirmationDialog")));
+    QObject *dialog = window->findChild<QObject *>(QStringLiteral("missionReturnConfirmationDialog"));
+    QTRY_VERIFY(dialog->property("opened").toBool());
+    QCOMPARE(_mockLink->returnParameterWriteCount(), 0);
+    QVERIFY(QMetaObject::invokeMethod(dialog, "_reject"));
+    QTRY_VERIFY(!window->findChild<QObject *>(QStringLiteral("missionReturnConfirmationDialog")));
+    QCOMPARE(_mockLink->returnParameterWriteCount(), 0);
+    QVERIFY(QMetaObject::invokeMethod(prepare, "clicked"));
+    QTRY_VERIFY(window->findChild<QObject *>(QStringLiteral("missionReturnConfirmationDialog")));
+    dialog = window->findChild<QObject *>(QStringLiteral("missionReturnConfirmationDialog"));
+    QTRY_VERIFY(dialog->property("opened").toBool());
+    const QString output = qEnvironmentVariable("QGC_UNITTEST_OUTPUT");
+    if (!output.isEmpty())
+    {
+        QVERIFY(window->grabWindow().save(QDir(output).filePath("m5-return-confirmation.png")));
+    }
+    QVERIFY(QMetaObject::invokeMethod(dialog, "_accept"));
+    QTRY_VERIFY_WITH_TIMEOUT(service->returnSettingState().value("verified").toBool(), 10000);
+    QTRY_VERIFY(upload->property("enabled").toBool());
+    QCOMPARE(_mockLink->returnParameterWriteCount(), 1);
+    QCOMPARE(_mockLink->receivedMavCommandCount(MAV_CMD_COMPONENT_ARM_DISARM), 0);
+    QCOMPARE(_mockLink->receivedMavCommandCount(MAV_CMD_DO_SET_MODE), 0);
+    QVERIFY(service->uploadState().isEmpty() || !service->uploadState().value("verified").toBool());
+    QVERIFY(service->hasDraft());
+    QVERIFY(!service->draft().value("hasUnappliedRequirements").toBool());
+    if (!output.isEmpty())
+    {
+        QVERIFY(window->grabWindow().save(QDir(output).filePath("m5-return-verified.png")));
+    }
+    verifyDraftWarnings(warnings);
+}
+
 void MissionDraftUiTest::mainWindowApplication()
 {
     Fact *prompts = SettingsManager::instance()->appSettings()->firstRunPromptIdsShown();

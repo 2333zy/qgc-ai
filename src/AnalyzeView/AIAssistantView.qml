@@ -281,7 +281,7 @@ Item {
                 QGCLabel {
                     Layout.fillWidth: true
                     text: root.localDraft.hasUnappliedRequirements
-                        ? qsTr("返航高度要求待处理；当前草稿只能预览。")
+                        ? qsTr("返航高度要求待核实；请先核对并设置，再上传航线。")
                         : qsTr("请查看地图并确认“应用并上传”；核实后 AI 将说明任务，起飞仍由你确认。")
                     wrapMode: Text.WordWrap
                 }
@@ -292,6 +292,11 @@ Item {
                     onClicked: QGroundControl.missionPlanningService.requestPreview()
                 }
             }
+        }
+
+        MissionReturnPanel {
+            objectName: "aiMissionReturnPanel"
+            Layout.fillWidth: true
         }
 
         MissionUploadPanel {

@@ -390,7 +390,7 @@ Rectangle {
                 objectName: "draftReturnAltitude"
                 Layout.fillWidth: true
                 visible: endAction.currentIndex === 0
-                placeholderText: qsTr("要求返航高度（米，可选；目前只记录要求）")
+                placeholderText: qsTr("要求返航高度（米，可选；需人工确认设置）")
                 onTextEdited: root.markModified()
             }
             QGCButton {
@@ -420,7 +420,12 @@ Rectangle {
                 Layout.fillWidth: true
                 visible: root.hasDraft && !!root.currentDraft.hasUnappliedRequirements
                 wrapMode: Text.Wrap
-                text: qsTr("指定返航高度尚未应用，当前草稿只能预览。若决定使用现有飞控返航设置，请清空要求后重新生成。")
+                text: qsTr("返航高度要求尚未核实，请先在下方确认设置并等待回读通过。")
+            }
+            MissionReturnPanel {
+                Layout.fillWidth: true
+                service: root.service
+                canPrepare: !root.hasPendingEdits && !root.hasExternalChanges
             }
             QGCButton {
                 objectName: "applyMissionDraftButton"

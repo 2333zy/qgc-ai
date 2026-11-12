@@ -102,6 +102,7 @@ qt_add_qml_module(QGroundControlControlsModule
         MissionItemIndexLabel.qml
         MissionDraftPanel.qml
         MissionUploadPanel.qml
+        MissionReturnPanel.qml
         MissionDraftMapVisual.qml
         MvPanelPage.qml
         OfflineMapButton.qml
