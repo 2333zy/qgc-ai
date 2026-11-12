@@ -16,6 +16,10 @@ target_sources(${CMAKE_PROJECT_NAME}
         AIDiagnosticContextBuilder.h
         AIDiagnosticController.cc
         AIDiagnosticController.h
+        AIToolSchema.cc
+        AIToolSchema.h
+        MissionDraftTools.cc
+        MissionDraftTools.h
         AIDiagnosticProvider.h
         PreflightCheckEngine.cc
         PreflightCheckEngine.h

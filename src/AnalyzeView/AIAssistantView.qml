@@ -42,7 +42,7 @@ Item {
         anchors.fill: parent
         spacing: ScreenTools.defaultFontPixelHeight * 0.5
 
-        readonly property string _initialTranscript: qsTranslate("AIDiagnosticPage", "Ask a diagnostic question about a connected PX4 vehicle, or attach PX4 console evidence for offline read-only analysis.")
+        readonly property string _initialTranscript: qsTr("可询问 PX4 状态，或提供 WGS84 经纬度、高度和速度，让 AI 生成本地航线草稿。草稿应用、上传和起飞均需人工操作。")
         property bool _transcriptStarted: false
         property bool _answerStreaming:   false
 
@@ -394,7 +394,7 @@ Item {
                                                  Math.max(ScreenTools.implicitTextFieldHeight,
                                                           contentHeight + topPadding + bottomPadding))
                 enabled:                !aiController.busy
-                placeholderText:        qsTranslate("AIDiagnosticPage", "Ask about PX4 status, or send 执行飞行航线…")
+                placeholderText:        qsTr("询问飞机状态，或描述航点坐标、高度、速度来生成草稿…")
                 textFormat:             TextEdit.PlainText
                 wrapMode:               TextEdit.Wrap
                 selectByMouse:          true
@@ -419,8 +419,7 @@ Item {
                 visible:   !aiController.busy
                 enabled: (aiController.configured || aiController.isMissionExecutionRequest(questionInput.text))
                          && questionInput.text.trim().length > 0
-                         && (aiController.activeVehicleSupported
-                             || (!aiController.activeVehicleAvailable && consoleEvidence.text.trim().length > 0))
+                         && (aiController.activeVehicleSupported || !aiController.activeVehicleAvailable)
                 onClicked: pageRoot.askQuestion()
             }
 

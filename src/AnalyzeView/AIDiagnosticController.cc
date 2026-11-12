@@ -18,13 +18,16 @@
 #include "AIDiagnosticContextBuilder.h"
 #include "AIAssistantSettings.h"
 #include "AIProviderPreset.h"
+#include "AIToolSchema.h"
 #include "Fact.h"
 #include "FactGroup.h"
 #include "FlightTaskService.h"
 #include "HealthAndArmingCheckReport.h"
 #include "MAVLinkProtocol.h"
 #include "MultiVehicleManager.h"
+#include "MissionDraftTools.h"
 #include "MissionPlanSummary.h"
+#include "MissionPlanningService.h"
 #include "ParameterManager.h"
 #include "PX4DiagnosticEvidence.h"
 #include "QGCMAVLink.h"
@@ -93,49 +96,6 @@ QString mavCommandFailureText(Vehicle::MavCmdResultFailureCode_t failureCode)
     return QStringLiteral("UnknownFailure");
 }
 
-// Validate locally even when the model provider does not enforce JSON Schema.
-QString toolArgumentError(const QJsonObject &arguments, const QJsonObject &schema)
-{
-    const QJsonObject properties = schema.value(QStringLiteral("properties")).toObject();
-    for (const QJsonValue &required : schema.value(QStringLiteral("required")).toArray()) {
-        if (!arguments.contains(required.toString())) {
-            return QStringLiteral("Missing required argument: %1.").arg(required.toString());
-        }
-    }
-    for (auto it = arguments.begin(); it != arguments.end(); ++it) {
-        if (!properties.contains(it.key())) {
-            return QStringLiteral("Unknown argument: %1.").arg(it.key());
-        }
-        const QJsonObject property = properties.value(it.key()).toObject();
-        const QJsonValue value = it.value();
-        const QString type = property.value(QStringLiteral("type")).toString();
-        const bool validType = (type == QStringLiteral("string") && value.isString())
-            || (type == QStringLiteral("number") && value.isDouble() && std::isfinite(value.toDouble()))
-            || (type == QStringLiteral("integer") && value.isDouble() && std::isfinite(value.toDouble())
-                && std::floor(value.toDouble()) == value.toDouble());
-        if (!validType) {
-            return QStringLiteral("Argument %1 must be a %2.").arg(it.key(), type);
-        }
-        const QJsonArray allowed = property.value(QStringLiteral("enum")).toArray();
-        if (!allowed.isEmpty() && !allowed.contains(value)) {
-            return QStringLiteral("Argument %1 is outside the allowed values.").arg(it.key());
-        }
-        if (value.isDouble()
-            && ((property.contains(QStringLiteral("minimum")) && value.toDouble() < property.value(QStringLiteral("minimum")).toDouble())
-                || (property.contains(QStringLiteral("maximum")) && value.toDouble() > property.value(QStringLiteral("maximum")).toDouble()))) {
-            return QStringLiteral("Argument %1 is outside the allowed range.").arg(it.key());
-        }
-        if (value.isString()) {
-            const QString text = value.toString().trimmed();
-            if ((property.contains(QStringLiteral("minLength")) && text.size() < property.value(QStringLiteral("minLength")).toInt())
-                || (property.contains(QStringLiteral("maxLength")) && text.size() > property.value(QStringLiteral("maxLength")).toInt())) {
-                return QStringLiteral("Argument %1 has an invalid length.").arg(it.key());
-            }
-        }
-    }
-    return QString();
-}
-
 } // namespace
 
 AIDiagnosticController::AIDiagnosticController(QObject *parent)
@@ -182,7 +142,7 @@ QString AIDiagnosticController::activeVehicleStatusText() const
 {
     Vehicle *vehicle = MultiVehicleManager::instance()->activeVehicle();
     if (!vehicle) {
-        return tr("No active vehicle. Attach PX4 console evidence for a read-only, attachment-only diagnosis.");
+        return tr("未连接飞机。可用明确的 WGS84 坐标规划本地草稿，或附加 PX4 控制台证据进行诊断。");
     }
     if (!_px4Provider.supportsVehicle(vehicle)) {
         return tr("Unsupported firmware. AI Flight Diagnostics currently supports PX4 vehicles only.");
@@ -263,7 +223,14 @@ bool AIDiagnosticController::_missionProposalAllowed(const QString &question) co
     static const QRegularExpression SUBJECT(
         QStringLiteral("航线|路线|任务|起飞|飞一(?:趟|遍|圈)|这条|\\b(?:mission|route|flight|fly|takeoff)\\b"),
         QRegularExpression::CaseInsensitiveOption);
-    return !text.isEmpty() && !EXCLUDED.match(text).hasMatch() && SUBJECT.match(text).hasMatch();
+    // A planning request can mention takeoff while describing a route that does not exist yet.
+    static const QRegularExpression PLANNING(
+        QStringLiteral("生成|绘制|画.*(?:航线|航点|路线)|规划|草稿|新增|添加|删除|修改|改成|改为|"
+                       "经纬度|纬度|经度|坐标|起飞高度|\\b(?:create|generate|draw|plan|draft|edit|update|"
+                       "waypoints?|latitude|longitude|coordinates?)\\b"),
+        QRegularExpression::CaseInsensitiveOption);
+    return !text.isEmpty() && !EXCLUDED.match(text).hasMatch() && !PLANNING.match(text).hasMatch() &&
+           SUBJECT.match(text).hasMatch();
 }
 
 void AIDiagnosticController::_answerMissionLocally(const QString &question, const QVariantMap &execution)
@@ -308,13 +275,8 @@ void AIDiagnosticController::askWithEvidence(const QString &question, const QStr
         return;
     }
     bool attachmentTruncated = false;
-    const QString attachedConsoleText = _trimConsoleContext(consoleText, &attachmentTruncated);
     if (vehicle && !_px4Provider.supportsVehicle(vehicle)) {
         _failRequest(tr("Unsupported firmware. AI Flight Diagnostics currently supports PX4 vehicles only."));
-        return;
-    }
-    if (!vehicle && attachedConsoleText.isEmpty()) {
-        _failRequest(tr("Connect a PX4 vehicle or explicitly attach PX4 console evidence before asking a diagnostic question."));
         return;
     }
 
@@ -380,7 +342,7 @@ void AIDiagnosticController::askWithEvidence(const QString &question, const QStr
     });
 
     _pendingMessages = messages;
-    _remainingToolRounds = vehicle ? kMaxToolRounds : 0;
+    _remainingToolRounds = kMaxToolRounds;
     _remainingConsoleCommands = vehicle ? kMaxConsoleCommandsPerQuestion : 0;
     _remainingLowPrivilegeMavlinkCommands = vehicle ? kMaxLowPrivilegeMavlinkCommandsPerQuestion : 0;
     _networkRetryCount = 0;
@@ -406,7 +368,8 @@ void AIDiagnosticController::askWithEvidence(const QString &question, const QStr
         return;
     }
 
-    if (!_postChatRequest(_pendingMessages, vehicle != nullptr)) {
+    if (!_postChatRequest(_pendingMessages, true))
+    {
         _clearPendingChatState();
         _setBusy(false);
     }
@@ -482,8 +445,25 @@ QString AIDiagnosticController::_standardSystemPrompt() const
               "payload validity; EKF2 configuration; EKF fusion-control state; health, GPS, and navigation status with "
               "their semantic limits; then unresolved facts and the next safe verification. "
               "Never control, arm, disarm, take off, land, change modes, move the vehicle, calibrate sensors, reboot, "
-              "set or reset parameters, disable checks, run actuator tests, modify missions/geofences/rally points, or "
+              "set or reset parameters, disable checks, run actuator tests, modify aircraft missions/geofences/rally "
+              "points, or "
               "execute arbitrary shell/MAVLink commands. "
+              "Local mission planning is supported via get_mission_draft and create_mission_draft. "
+              "These tools only change an isolated local preview. They cannot apply to PlanView, upload, write "
+              "parameters "
+              "or start flight; those actions require the separate human UI. "
+              "For planning, ask for missing coordinates, WGS84 confirmation, altitude reference, heights, actual m/s "
+              "target speed, origin and end action before creating a draft. Do not silently fill unspecified values. "
+              "Never infer coordinates from place names, silently swap latitude/longitude, or treat GCJ-02/BD-09 as "
+              "WGS84. "
+              "For an offline origin, obtain explicit latitude, longitude and AMSL altitude; use vehicle_home only "
+              "if the user selects the connected Home and the tool can read it. Heights are relative to Home in "
+              "metres. "
+              "An optional RTL height is only a pending requirement, never an applied parameter. "
+              "Describe the actual returned local draft and its pending requirements; call it a draft, never uploaded "
+              "or flown. "
+              "Planning or editing a route is not a request to fly the currently uploaded mission. "
+              "When offline, only local draft tools are available; current aircraft status is unknown. "
               "For mission questions, get_mission_plan reads the vehicle_uploaded task, never the unsaved planning "
               "map. "
               "Explain the actual takeoff, ordered waypoints, altitude references, target speed commands and final "
@@ -501,7 +481,7 @@ QString AIDiagnosticController::_standardSystemPrompt() const
               "does not permit takeoff. If blocked, explain how to resolve the reasons, never invite takeoff. "
               "While awaitingExplanation is true, no takeoff button is available. QGC publishes the card only "
               "after your final explanation and successful local revalidation. "
-              "The only mission workflow is a proposal: get_mission_readiness reads native permission, and "
+              "The mission execution workflow is a proposal: get_mission_readiness reads native permission, and "
               "prepare_mission_execution prepares a card when the latest user wants to fly the uploaded route. "
               "Understand natural expressions such as 我要飞当前这条航线, 帮我把已上传的任务飞一遍, "
               "or follow the route on the map. You need not ask for a fixed command phrase. "
@@ -636,8 +616,10 @@ bool AIDiagnosticController::_postChatRequest(const QJsonArray &messages, bool i
         { QStringLiteral("stream"), true }
     };
 
-    if (includeTools) {
-        requestObject.insert(QStringLiteral("tools"), _buildToolDefinitions());
+    if (includeTools)
+    {
+        requestObject.insert(QStringLiteral("tools"),
+                             _requestVehicle ? _buildToolDefinitions() : MissionDraftTools::definitions());
         requestObject.insert(QStringLiteral("tool_choice"), toolChoice.isEmpty() ? QStringLiteral("auto") : toolChoice);
     }
 
@@ -1085,7 +1067,7 @@ QJsonArray AIDiagnosticController::_buildToolDefinitions() const
         { QStringLiteral("additionalProperties"), false }
     };
 
-    return QJsonArray{
+    QJsonArray definitions{
         QJsonObject{
             {QStringLiteral("type"), QStringLiteral("function")},
             {QStringLiteral("function"),
@@ -1234,6 +1216,11 @@ QJsonArray AIDiagnosticController::_buildToolDefinitions() const
                       "value; wrong/missing/truncated output is not success. Returns raw value without assuming units. "
                       "Use get_parameter for cached metadata; never writes parameters.")},
                  {QStringLiteral("parameters"), parameterReadParameters}}}}};
+    for (const QJsonValue &definition : MissionDraftTools::definitions())
+    {
+        definitions.append(definition);
+    }
+    return definitions;
 }
 
 void AIDiagnosticController::_replyFinished()
@@ -1558,7 +1545,7 @@ bool AIDiagnosticController::_buildAIToolCommand(const QJsonObject &toolCall, Pe
     if (parameterSchema.isEmpty()) {
         return reject(tr("The requested AI tool is not supported."));
     }
-    const QString argumentError = toolArgumentError(arguments, parameterSchema);
+    const QString argumentError = AIToolSchema::argumentError(arguments, parameterSchema);
     if (!argumentError.isEmpty()) {
         if (immediateResult) {
             *immediateResult = _toolResultObject(toolCallId, toolName, arguments, QStringLiteral("invalid_arguments"), argumentError);
@@ -1575,17 +1562,16 @@ bool AIDiagnosticController::_buildAIToolCommand(const QJsonObject &toolCall, Pe
 
     QString command;
 
-    if (toolName == QStringLiteral("get_vehicle_status") ||
-        toolName == QStringLiteral("get_fact_group") ||
-        toolName == QStringLiteral("get_parameter") ||
-        toolName == QStringLiteral("search_parameters") ||
-        toolName == QStringLiteral("get_health_report") ||
-        toolName == QStringLiteral("get_mission_plan") ||
-        toolName == QStringLiteral("get_mission_readiness") ||
-        toolName == QStringLiteral("prepare_mission_execution") ||
-        toolName == QStringLiteral("get_link_status")) {
+    if (MissionDraftTools::handles(toolName) || toolName == QStringLiteral("get_vehicle_status") ||
+        toolName == QStringLiteral("get_fact_group") || toolName == QStringLiteral("get_parameter") ||
+        toolName == QStringLiteral("search_parameters") || toolName == QStringLiteral("get_health_report") ||
+        toolName == QStringLiteral("get_mission_plan") || toolName == QStringLiteral("get_mission_readiness") ||
+        toolName == QStringLiteral("prepare_mission_execution") || toolName == QStringLiteral("get_link_status"))
+    {
         builtCommand.executionKind = ToolExecutionImmediate;
-    } else if (toolName == QStringLiteral("query_sensor_status")) {
+    }
+    else if (toolName == QStringLiteral("query_sensor_status"))
+    {
         command = _consoleCommandForSensorStatus(arguments.value(QStringLiteral("sensor_type")).toString());
         if (command.isEmpty()) {
             return reject(tr("The requested PX4 diagnostic target is not in the read-only whitelist."));
@@ -1604,7 +1590,9 @@ bool AIDiagnosticController::_buildAIToolCommand(const QJsonObject &toolCall, Pe
         }
         builtCommand.executionKind = ToolExecutionConsole;
         builtCommand.command = command;
-    } else if (toolName == QStringLiteral("query_px4_param")) {
+    }
+    else if (toolName == QStringLiteral("query_px4_param"))
+    {
         const QString paramName = arguments.value(QStringLiteral("param_name")).toString().trimmed().toUpper();
         if (!_isSafePx4ParameterName(paramName)) {
             return reject(tr("The requested PX4 parameter name is invalid."), QStringLiteral("param show %1").arg(paramName));
@@ -1630,7 +1618,9 @@ bool AIDiagnosticController::_buildAIToolCommand(const QJsonObject &toolCall, Pe
         builtCommand.arguments.insert(QStringLiteral("component_id"), vehicle->defaultComponentId());
         builtCommand.executionKind = ToolExecutionConsole;
         builtCommand.command = command;
-    } else if (toolName == QStringLiteral("request_mavlink_message")) {
+    }
+    else if (toolName == QStringLiteral("request_mavlink_message"))
+    {
         QString errorText;
         if (!_validateVehicleForAITool(vehicle, toolName, &errorText)) {
             return reject(errorText);
@@ -1652,7 +1642,9 @@ bool AIDiagnosticController::_buildAIToolCommand(const QJsonObject &toolCall, Pe
         builtCommand.command = QStringLiteral("MAV_CMD_REQUEST_MESSAGE component=%1 message_id=%2").arg(componentId).arg(messageId);
         builtCommand.arguments.insert(QStringLiteral("component_id"), componentId);
         builtCommand.arguments.insert(QStringLiteral("message_id"), messageId);
-    } else if (toolName == QStringLiteral("set_message_interval")) {
+    }
+    else if (toolName == QStringLiteral("set_message_interval"))
+    {
         QString errorText;
         if (!_validateVehicleForAITool(vehicle, toolName, &errorText)) {
             return reject(errorText);
@@ -1687,7 +1679,9 @@ bool AIDiagnosticController::_buildAIToolCommand(const QJsonObject &toolCall, Pe
         builtCommand.arguments.insert(QStringLiteral("message_id"), messageId);
         builtCommand.arguments.insert(QStringLiteral("interval_usec"), builtCommand.intervalUsec);
         builtCommand.arguments.insert(QStringLiteral("ttl_seconds"), ttlSeconds);
-    } else {
+    }
+    else
+    {
         return reject(tr("The requested AI tool is not supported."));
     }
 
@@ -1724,6 +1718,17 @@ QJsonObject AIDiagnosticController::_missionPlanForRequest() const
 
 QJsonObject AIDiagnosticController::_executeImmediateToolCommand(const PendingConsoleToolCommand &toolCommand)
 {
+    if (MissionDraftTools::handles(toolCommand.toolName))
+    {
+        const QJsonObject outcome =
+            MissionDraftTools::execute(toolCommand.toolName, toolCommand.arguments, qgcApp()->missionPlanningService());
+        QJsonObject result = _toolResultObject(toolCommand.toolCallId, toolCommand.toolName, toolCommand.arguments,
+                                               outcome.value("status").toString(), outcome.value("message").toString());
+        result.insert("source", "QGroundControl local mission draft tools");
+        result.remove("vehicleId");
+        result.insert("data", outcome.value("data"));
+        return result;
+    }
     Vehicle *vehicle = _requestVehicle.data();
 
     auto errorResult = [&](const QString &message) {
@@ -3010,6 +3015,7 @@ QJsonObject AIDiagnosticController::_buildRequestContext(Vehicle *vehicle, const
         attachment,
         truncated);
     context.insert(QStringLiteral("linkStatus"), _buildLinkStatusJson(vehicle));
+    context.insert(QStringLiteral("missionDraft"), MissionDraftTools::snapshot(qgcApp()->missionPlanningService()));
     return context;
 }
 
