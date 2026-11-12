@@ -12,6 +12,7 @@ target_sources(${CMAKE_PROJECT_NAME}
         MissionItemTest.cc MissionItemTest.h
         MissionManagerTest.cc MissionManagerTest.h
         MissionPlanningServiceTest.cc MissionPlanningServiceTest.h
+        MissionUploadServiceTest.cc MissionUploadServiceTest.h
         MissionDraftUiTest.cc MissionDraftUiTest.h
         MissionSettingsTest.cc MissionSettingsTest.h
         PlanMasterControllerTest.cc PlanMasterControllerTest.h

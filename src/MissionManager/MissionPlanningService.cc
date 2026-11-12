@@ -1,6 +1,6 @@
 /**
  * @file MissionPlanningService.cc
- * @brief Validate and atomically publish local mission requests without aircraft commands.
+ * @brief Validate local drafts and route native human-confirmed applications and uploads.
  * @author Codex
  * @date 2026-11-12
  * @ingroup MissionManager
@@ -15,11 +15,15 @@
 #include <QtCore/QUuid>
 #include <cmath>
 #include <limits>
+#include <utility>
 
 #include "MissionDraftBuilder.h"
+#include "MissionManager.h"
+#include "MissionPlanSummary.h"
 #include "MultiVehicleManager.h"
 #include "PlanMasterController.h"
 #include "Vehicle.h"
+#include "VehicleLinkManager.h"
 
 namespace
 {
@@ -246,8 +250,20 @@ QByteArray planSignature(PlanMasterController &target)
 }
 }  // namespace
 
-MissionPlanningService::MissionPlanningService(QObject *parent) : QObject(parent)
+MissionPlanningService::MissionPlanningService(QObject *parent) : QObject(parent), uploads_(this)
 {
+    connect(&uploads_, &MissionUploadService::changed, this, &MissionPlanningService::uploadStateChanged);
+    connect(&uploads_, &MissionUploadService::verified, this,
+            [this]()
+            {
+                const QVariantMap uploaded = uploads_.state();
+                const QString id = uploaded.value("draftId").toString();
+                const int revision = uploaded.value("revision").toInt();
+                if (matchesVersion(id, revision))
+                {
+                    cancelDraft(id, revision);
+                }
+            });
 }
 
 MissionPlanningService::~MissionPlanningService() = default;
@@ -260,6 +276,16 @@ MissionController *MissionPlanningService::previewController() const
 QJsonObject MissionPlanningService::missionDocument() const
 {
     return mission_document_;
+}
+
+QVariantMap MissionPlanningService::uploadState() const
+{
+    return uploads_.state();
+}
+
+MissionUploadService *MissionPlanningService::uploads()
+{
+    return &uploads_;
 }
 
 QVariantMap MissionPlanningService::draft() const
@@ -373,6 +399,7 @@ QVariantMap MissionPlanningService::storeDraft(const QVariantMap &request, bool 
                   {"pendingRequirements", pending},
                   {"hasUnappliedRequirements", !pending.isEmpty()}};
         clearApplication();
+        uploads_.invalidate(tr("草稿版本已更新，请重新核对并确认上传。"));
         // Retain the old QObject tree until QML has switched its bindings to the new preview.
         auto previous = std::move(preview_);
         preview_ = std::move(candidate);
@@ -416,6 +443,10 @@ QString MissionPlanningService::applicationError(PlanMasterController *target) c
     {
         return tr("正在同步任务，请等待完成后再应用。");
     }
+    if (uploads_.busy())
+    {
+        return tr("草稿任务正在上传或回读，请等待完成后再操作。");
+    }
     Vehicle *vehicle = target->managerVehicle();
     if (!vehicle || (!target->offline() && (!vehicle->px4Firmware() || !vehicle->multiRotor())))
     {
@@ -430,12 +461,19 @@ QString MissionPlanningService::applicationError(PlanMasterController *target) c
 
 void MissionPlanningService::clearApplication()
 {
+    for (const auto &connection : std::as_const(application_connections_))
+    {
+        disconnect(connection);
+    }
+    application_connections_.clear();
     application_target_.clear();
     application_vehicle_.clear();
     application_plan_signature_.clear();
     application_id_.clear();
     application_draft_id_.clear();
     application_revision_ = 0;
+    should_upload_ = false;
+    application_age_.invalidate();
 }
 
 QVariantMap MissionPlanningService::prepareApplication(PlanMasterController *target, const QString &draftId,
@@ -454,12 +492,14 @@ QVariantMap MissionPlanningService::prepareApplication(PlanMasterController *tar
     {
         return failure("plan", error, "application_blocked");
     }
+    clearApplication();
     application_target_ = target;
     application_vehicle_ = target->managerVehicle();
     application_plan_signature_ = planSignature(*target);
     application_id_ = QUuid::createUuid().toString(QUuid::WithoutBraces);
     application_draft_id_ = draftId;
     application_revision_ = expectedRevision;
+    application_age_.start();
     const bool has_existing_mission = target->missionController()->containsItems();
     const QString description =
         has_existing_mission ? tr("将用此草稿替换当前规划航线。当前未保存的航线编辑将被替换，请先保存需要保留的内容。")
@@ -476,9 +516,88 @@ QVariantMap MissionPlanningService::prepareApplication(PlanMasterController *tar
 
 QVariantMap MissionPlanningService::applyToPlan(const QString &applicationId)
 {
+    return consumeApplication(applicationId, false);
+}
+
+QVariantMap MissionPlanningService::prepareUpload(PlanMasterController *target, const QString &draftId,
+                                                  int expectedRevision)
+{
+    if (!target)
+    {
+        return failure("plan", tr("规划页不可用。"), "plan_unavailable");
+    }
+    const QString error = MissionUploadService::uploadError(target);
+    if (!error.isEmpty())
+    {
+        return failure("upload", error, "upload_blocked");
+    }
+    QVariantMap proposal = prepareApplication(target, draftId, expectedRevision);
+    if (!proposal.value("ok").toBool())
+    {
+        return proposal;
+    }
+    should_upload_ = true;
+    Vehicle *vehicle = target->managerVehicle();
+    auto expire = [this]() { clearApplication(); };
+    application_connections_.append(
+        connect(MultiVehicleManager::instance(), &MultiVehicleManager::activeVehicleChanged, this, expire));
+    application_connections_.append(
+        connect(vehicle->vehicleLinkManager(), &VehicleLinkManager::primaryLinkChanged, this, expire));
+    application_connections_.append(
+        connect(vehicle->vehicleLinkManager(), &VehicleLinkManager::allLinksRemoved, this, expire));
+    application_connections_.append(connect(vehicle->missionManager(), &MissionManager::inProgressChanged, this,
+                                            [expire](bool is_active)
+                                            {
+                                                if (is_active)
+                                                {
+                                                    expire();
+                                                }
+                                            }));
+    application_connections_.append(connect(vehicle->vehicleLinkManager(),
+                                            &VehicleLinkManager::communicationLostChanged, this,
+                                            [expire](bool is_lost)
+                                            {
+                                                if (is_lost)
+                                                {
+                                                    expire();
+                                                }
+                                            }));
+    const QJsonObject current = MissionUploadService::editorMission(target);
+    proposal.insert("shouldUpload", true);
+    proposal.insert("vehicleId", vehicle->id());
+    QJsonObject current_facts = current;
+    current_facts.insert("available", true);
+    QStringList current_lines{tr("当前本地规划含 %1 条任务指令。").arg(current.value("items").toArray().size())};
+    for (const QJsonValue &value : MissionPlanSummary::build(current_facts).value("steps").toArray())
+    {
+        const QJsonObject step = value.toObject();
+        current_lines.append(
+            tr("指令 %1：%2").arg(step.value("sequenceNumber").toInt()).arg(step.value("description").toString()));
+    }
+    proposal.insert("currentSummary", current_lines.join('\n'));
+    proposal.insert("description", tr("将替换当前规划航线，并上传到飞机 %1；原有飞机任务将被替换。"
+                                      "仅上传航线，围栏和集结点不会上传或删除。上传后自动下载逐项核对。"
+                                      "这不会解锁或起飞；参数修改也不包含在此授权中。")
+                                       .arg(vehicle->id()));
+    return proposal;
+}
+
+QVariantMap MissionPlanningService::applyAndUpload(const QString &applicationId)
+{
+    return consumeApplication(applicationId, true);
+}
+
+QVariantMap MissionPlanningService::consumeApplication(const QString &applicationId, bool should_upload)
+{
     if (application_id_.isEmpty() || applicationId != application_id_ || !application_target_)
     {
         return failure("applicationId", tr("应用确认已失效，请重新核对草稿。"), "application_expired");
+    }
+    if (should_upload_ != should_upload || !application_age_.isValid() ||
+        application_age_.elapsed() >= APPLICATION_TIMEOUT_MS)
+    {
+        clearApplication();
+        return failure("applicationId", tr("确认类型不符或已超时，请重新核对。"), "application_expired");
     }
     PlanMasterController *target = application_target_.data();
     const QString draft_id = application_draft_id_;
@@ -489,7 +608,11 @@ QVariantMap MissionPlanningService::applyToPlan(const QString &applicationId)
         clearApplication();
         return failure("plan", tr("草稿、连接或当前计划已变化，请重新核对后应用。"), "plan_conflict");
     }
-    const QString error = applicationError(target);
+    QString error = applicationError(target);
+    if (error.isEmpty() && should_upload)
+    {
+        error = MissionUploadService::uploadError(target);
+    }
     clearApplication();
     if (!error.isEmpty())
     {
@@ -500,12 +623,18 @@ QVariantMap MissionPlanningService::applyToPlan(const QString &applicationId)
     {
         return failure("plan", load_error, "application_failed");
     }
+    if (should_upload && !uploads_.start(target, draft_))
+    {
+        return failure("upload", tr("草稿已应用到本地规划，但上传未开始。请重新核对连接并确认上传。"),
+                       "upload_not_started");
+    }
     QVariantMap result{{"ok", true},
                        {"draftId", draft_id},
                        {"revision", revision},
                        {"contentHash", draft_.value("contentHash")},
-                       {"state", "applied_to_plan"}};
-    result.insert("draftCleared", cancelDraft(draft_id, revision).value("ok").toBool());
+                       {"state", should_upload ? "uploading" : "applied_to_plan"}};
+    // Keep a retryable draft until readback succeeds. Local-only application keeps M2's consume behavior.
+    result.insert("draftCleared", !should_upload && cancelDraft(draft_id, revision).value("ok").toBool());
     return result;
 }
 

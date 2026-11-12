@@ -70,11 +70,12 @@
 #include "MissionCommandTreeTest.h"
 #include "MissionControllerManagerTest.h"
 #include "MissionControllerTest.h"
-#include "MissionPlanningServiceTest.h"
 #include "MissionDraftUiTest.h"
 #include "MissionItemTest.h"
 #include "MissionManagerTest.h"
+#include "MissionPlanningServiceTest.h"
 #include "MissionSettingsTest.h"
+#include "MissionUploadServiceTest.h"
 #include "PlanMasterControllerTest.h"
 #include "QGCMapPolygonTest.h"
 #include "QGCMapPolylineTest.h"
@@ -203,6 +204,7 @@ int runTests(bool stress, QStringView unitTestOptions)
     UT_REGISTER_TEST(MissionControllerManagerTest)
     UT_REGISTER_TEST(MissionControllerTest)
     UT_REGISTER_TEST(MissionPlanningServiceTest)
+    UT_REGISTER_TEST(MissionUploadServiceTest)
     UT_REGISTER_TEST(MissionDraftUiTest)
     UT_REGISTER_TEST(MissionItemTest)
     UT_REGISTER_TEST(MissionManagerTest)

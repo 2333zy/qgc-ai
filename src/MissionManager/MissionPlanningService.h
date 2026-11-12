@@ -7,11 +7,14 @@
  */
 #pragma once
 
+#include <QtCore/QElapsedTimer>
 #include <QtCore/QJsonObject>
 #include <QtCore/QObject>
 #include <QtCore/QPointer>
 #include <QtCore/QVariantMap>
 #include <memory>
+
+#include "MissionUploadService.h"
 
 class MissionController;
 class PlanMasterController;
@@ -26,6 +29,7 @@ class MissionPlanningService : public QObject
     Q_PROPERTY(QVariantMap validation READ validation NOTIFY validationChanged)
     Q_PROPERTY(bool hasDraft READ hasDraft NOTIFY draftChanged)
     Q_PROPERTY(MissionController *previewController READ previewController NOTIFY draftChanged)
+    Q_PROPERTY(QVariantMap uploadState READ uploadState NOTIFY uploadStateChanged)
 
    public:
     /** @brief Create an empty local service. @param parent Qt lifetime owner, optionally null. */
@@ -43,6 +47,10 @@ class MissionPlanningService : public QObject
     MissionController *previewController() const;
     /** @return Mission JSON produced by native QGC serialization; empty when no draft exists. */
     QJsonObject missionDocument() const;
+    /** @return Latest upload/readback facts; these do not authorize takeoff. */
+    QVariantMap uploadState() const;
+    /** @return Application-owned verifier used to bind a reviewed mission to a flight session. */
+    MissionUploadService *uploads();
 
     /** @brief Ask the native UI to show the current local preview; ignored when there is no draft. */
     Q_INVOKABLE void requestPreview();
@@ -89,6 +97,21 @@ class MissionPlanningService : public QObject
     Q_INVOKABLE QVariantMap applyToPlan(const QString &applicationId);
 
     /**
+     * @brief Prepare a separate human authorization to replace and upload the mission only.
+     * @param target Initialized Plan-view editor for the active, disarmed PX4 multicopter.
+     * @param draftId Reviewed local draft identity.
+     * @param expectedRevision Reviewed local revision.
+     * @return Confirmation token and before/after facts; does not apply, upload or start flight.
+     */
+    Q_INVOKABLE QVariantMap prepareUpload(PlanMasterController *target, const QString &draftId, int expectedRevision);
+    /**
+     * @brief Consume the native UI's upload confirmation and start native upload plus mandatory readback.
+     * @param applicationId Single-use upload token, distinct from local-application tokens.
+     * @return Whether upload started; asynchronous facts are exposed through uploadState.
+     */
+    Q_INVOKABLE QVariantMap applyAndUpload(const QString &applicationId);
+
+    /**
      * @brief Dismiss a prepared local confirmation without discarding the draft.
      * @param applicationId Token to dismiss; unrelated tokens leave the active confirmation intact.
      */
@@ -98,6 +121,7 @@ class MissionPlanningService : public QObject
     void draftChanged();
     void validationChanged();
     void previewRequested();
+    void uploadStateChanged();
 
    private:
     QVariantMap storeDraft(const QVariantMap &request, bool is_replacement);
@@ -105,6 +129,7 @@ class MissionPlanningService : public QObject
     bool matchesVersion(const QString &draftId, int expectedRevision) const;
     QString applicationError(PlanMasterController *target) const;
     void clearApplication();
+    QVariantMap consumeApplication(const QString &applicationId, bool should_upload);
 
     QVariantMap draft_;
     QVariantMap validation_;
@@ -116,4 +141,9 @@ class MissionPlanningService : public QObject
     QString application_id_;
     QString application_draft_id_;
     int application_revision_ = 0;
+    bool should_upload_ = false;
+    QElapsedTimer application_age_;
+    QList<QMetaObject::Connection> application_connections_;
+    MissionUploadService uploads_;
+    static constexpr int APPLICATION_TIMEOUT_MS = 120000;
 };

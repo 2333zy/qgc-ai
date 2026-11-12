@@ -9,6 +9,14 @@
 
 #pragma once
 
+/**
+ * @file MissionController.h
+ * @brief Native mission editing; grant the local upload verifier access to native item serialization.
+ * @author Original contributors: see Git history; Codex (M4 verifier access)
+ * @date 2026-11-12 (M4 verifier access)
+ * @ingroup MissionManager
+ */
+
 #include <QtCore/QHash>
 #include <QtCore/QFile>
 #include <QtCore/QLoggingCategory>
@@ -370,6 +378,7 @@ private:
     static double           _calcDistanceToHome                 (VisualMissionItem* currentItem, VisualMissionItem* homeItem);
     static double           _normalizeLat                       (double lat);
     static double           _normalizeLon                       (double lon);
+    friend class MissionUploadService;
     static bool             _convertToMissionItems              (QmlObjectListModel* visualMissionItems, QList<MissionItem*>& rgMissionItems, QObject* missionItemParent);
 
 private:
