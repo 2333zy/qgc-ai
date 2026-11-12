@@ -20,4 +20,8 @@ class MissionPlanningServiceTest : public UnitTest
     void versionedReplacementAndCancel();
     void pendingReturnHeightAndLanding();
     void waypointIdentityAndBounds();
+    void nativeMissionItems();
+    void nativeLanding();
+    void planFileRoundTrip();
+    void nativeDraftIsolation();
 };

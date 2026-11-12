@@ -16,7 +16,9 @@
 #include <cmath>
 #include <limits>
 
+#include "MissionDraftBuilder.h"
 #include "MultiVehicleManager.h"
+#include "PlanMasterController.h"
 #include "Vehicle.h"
 
 namespace
@@ -197,10 +199,49 @@ QJsonObject normalizeRequest(const QVariantMap &input, QJsonArray &errors)
     request.insert("origin_coordinate", origin);
     return request;
 }
+
+QString describeDraft(const QJsonObject &mission)
+{
+    QStringList lines{QObject::tr("本地草稿 · 尚未应用 / 尚未上传"),
+                      QObject::tr("设置任务地速 %1 米/秒，从规划起点起飞至相对 Home 高度 %2 米。")
+                          .arg(mission.value("mission_speed_m_s").toDouble())
+                          .arg(mission.value("takeoff_altitude_m").toDouble())};
+    for (const QJsonValue &value : mission.value("waypoints").toArray())
+    {
+        const QJsonObject point = value.toObject();
+        lines.append(QObject::tr("经过 %1：纬度 %2，经度 %3，相对 Home 高度 %4 米。")
+                         .arg(point.value("name").toString())
+                         .arg(point.value("latitude").toDouble(), 0, 'f', 8)
+                         .arg(point.value("longitude").toDouble(), 0, 'f', 8)
+                         .arg(point.value("altitude_m").toDouble()));
+    }
+    if (mission.value("end_action").toString() == QStringLiteral("land"))
+    {
+        lines.append(QObject::tr("最后在末航点位置降落，目标高度相对 Home 为 %1 米。")
+                         .arg(mission.value("landing_altitude_m").toDouble()));
+    }
+    else
+    {
+        lines.append(QObject::tr("最后执行返航；实际返航高度、路线及落地行为由飞控返航设置决定。"));
+    }
+    return lines.join('\n');
+}
 }  // namespace
 
 MissionPlanningService::MissionPlanningService(QObject *parent) : QObject(parent)
 {
+}
+
+MissionPlanningService::~MissionPlanningService() = default;
+
+MissionController *MissionPlanningService::previewController() const
+{
+    return preview_ ? preview_->missionController() : nullptr;
+}
+
+QJsonObject MissionPlanningService::missionDocument() const
+{
+    return mission_document_;
 }
 
 QVariantMap MissionPlanningService::draft() const
@@ -266,6 +307,24 @@ QVariantMap MissionPlanningService::storeDraft(const QVariantMap &request, bool 
     const QString hash = QString::fromLatin1(QCryptographicHash::hash(content, QCryptographicHash::Sha256).toHex());
     if (draft_.value("contentHash").toString() != hash)
     {
+        QString error;
+        auto candidate = MissionDraftBuilder::build(normalized, error);
+        if (!candidate)
+        {
+            return failure("mission", error, "generation_failed");
+        }
+        QJsonObject document;
+        candidate->missionController()->save(document);
+        if (document.value("items").toArray().isEmpty())
+        {
+            return failure("mission", tr("生成的任务没有可保存的指令。"), "generation_failed");
+        }
+        // Native items use NaN for an unspecified yaw. Store its actual .plan JSON representation (null).
+        const QJsonDocument persisted = QJsonDocument::fromJson(QJsonDocument(document).toJson());
+        if (!persisted.isObject())
+        {
+            return failure("mission", tr("无法序列化生成的任务。"), "generation_failed");
+        }
         const QString id =
             is_replacement ? draft_.value("draftId").toString() : QUuid::createUuid().toString(QUuid::WithoutBraces);
         const int revision = is_replacement ? draft_.value("revision").toInt() + 1 : 1;
@@ -283,9 +342,12 @@ QVariantMap MissionPlanningService::storeDraft(const QVariantMap &request, bool 
                   {"contentHash", hash},
                   {"source", "local_draft"},
                   {"originSource", request.value("origin")},
+                  {"summaryText", describeDraft(normalized)},
                   {"mission", normalized.toVariantMap()},
                   {"pendingRequirements", pending},
                   {"hasUnappliedRequirements", !pending.isEmpty()}};
+        preview_ = std::move(candidate);
+        mission_document_ = persisted.object();
         emit draftChanged();
     }
     emit validationChanged();
@@ -301,6 +363,8 @@ QVariantMap MissionPlanningService::cancelDraft(const QString &draftId, int expe
         return failure("revision", tr("草稿版本已变化，请读取当前草稿后重试。"), "version_conflict");
     }
     draft_.clear();
+    preview_.reset();
+    mission_document_ = {};
     validation_ = {{"ok", true}, {"errors", QVariantList{}}};
     emit draftChanged();
     emit validationChanged();

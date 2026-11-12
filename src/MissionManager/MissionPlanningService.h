@@ -7,19 +7,28 @@
  */
 #pragma once
 
+#include <QtCore/QJsonObject>
 #include <QtCore/QObject>
 #include <QtCore/QVariantMap>
+#include <memory>
+
+class MissionController;
+class PlanMasterController;
 
 class MissionPlanningService : public QObject
 {
     Q_OBJECT
+    Q_MOC_INCLUDE("MissionController.h")
     Q_PROPERTY(QVariantMap draft READ draft NOTIFY draftChanged)
     Q_PROPERTY(QVariantMap validation READ validation NOTIFY validationChanged)
     Q_PROPERTY(bool hasDraft READ hasDraft NOTIFY draftChanged)
+    Q_PROPERTY(MissionController *previewController READ previewController NOTIFY draftChanged)
 
    public:
     /** @brief Create an empty local service. @param parent Qt lifetime owner, optionally null. */
     explicit MissionPlanningService(QObject *parent = nullptr);
+    /** @brief Release the isolated native draft controller. */
+    ~MissionPlanningService() override;
 
     /** @return The last valid draft, including identity, SI units and pending requirements. */
     QVariantMap draft() const;
@@ -27,6 +36,10 @@ class MissionPlanningService : public QObject
     QVariantMap validation() const;
     /** @return Whether a valid draft is available. */
     bool hasDraft() const;
+    /** @return Native read-only preview source, or null when there is no draft. */
+    MissionController *previewController() const;
+    /** @return Mission JSON produced by native QGC serialization; empty when no draft exists. */
+    QJsonObject missionDocument() const;
 
     /**
      * @brief Validate a complete request before publishing a new isolated draft.
@@ -63,4 +76,6 @@ class MissionPlanningService : public QObject
 
     QVariantMap draft_;
     QVariantMap validation_;
+    std::unique_ptr<PlanMasterController> preview_;
+    QJsonObject mission_document_;
 };

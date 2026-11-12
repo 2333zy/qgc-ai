@@ -7,11 +7,22 @@
  */
 #include "MissionPlanningServiceTest.h"
 
+#include <QtCore/QFile>
+#include <QtCore/QJsonArray>
+#include <QtCore/QJsonDocument>
+#include <QtCore/QScopeGuard>
+#include <QtCore/QTemporaryDir>
 #include <QtTest/QSignalSpy>
 #include <QtTest/QTest>
 #include <limits>
 
+#include "AppSettings.h"
 #include "MissionPlanningService.h"
+#include "MissionSettingsItem.h"
+#include "PlanMasterController.h"
+#include "SettingsManager.h"
+#include "SimpleMissionItem.h"
+#include "SpeedSection.h"
 
 namespace
 {
@@ -29,6 +40,20 @@ QVariantMap request()
                                        QVariantMap{{"name", "B"}, {"latitude", 47.3980}, {"longitude", 8.5465}},
                                        QVariantMap{{"name", "C"}, {"latitude", 47.3976}, {"longitude", 8.5468}}}},
             {"end_action", "return_to_launch"}};
+}
+
+QByteArray executionItems(const QJsonObject &mission)
+{
+    QJsonArray result;
+    for (const QJsonValue &value : mission.value("items").toArray())
+    {
+        QJsonObject item = value.toObject();
+        // QGC refreshes this editor cache on load even for relative-Home items. It is not sent to the aircraft.
+        item.remove("AMSLAltAboveTerrain");
+        result.append(item);
+    }
+    // Compare the persisted representation, including null for native optional NaN parameters.
+    return QJsonDocument(result).toJson(QJsonDocument::Compact);
 }
 }  // namespace
 
@@ -172,4 +197,150 @@ void MissionPlanningServiceTest::waypointIdentityAndBounds()
     points.append(QVariantMap{{"latitude", 47.0}, {"longitude", 8.0}});
     input.insert("waypoints", points);
     QVERIFY(!service.createDraft(input).value("ok").toBool());
+}
+
+void MissionPlanningServiceTest::nativeMissionItems()
+{
+    MissionPlanningService service;
+    QVariantMap input = request();
+    QVariantList points = input.value("waypoints").toList();
+    QVERIFY(points.size() > 1);
+    QVariantMap middle = points.at(1).toMap();
+    middle.insert("altitude_m", 40.0);
+    points[1] = middle;
+    input.insert("waypoints", points);
+    QVERIFY(service.createDraft(input).value("ok").toBool());
+    QVERIFY(service.previewController());
+    QCOMPARE(service.previewController()->readyForSaveState(), int(VisualMissionItem::ReadyForSave));
+    const QJsonObject document = service.missionDocument();
+    QCOMPARE(document.value("firmwareType").toInt(), int(MAV_AUTOPILOT_PX4));
+    QCOMPARE(document.value("vehicleType").toInt(), int(MAV_TYPE_QUADROTOR));
+    QCOMPARE(document.value("plannedHomePosition").toArray(), QJsonArray({47.397742, 8.545594, 488.0}));
+    const QJsonArray items = document.value("items").toArray();
+    QCOMPARE(items.size(), 6);
+    const QJsonObject speed = items.at(0).toObject();
+    QCOMPARE(speed.value("command").toInt(), int(MAV_CMD_DO_CHANGE_SPEED));
+    QCOMPARE(speed.value("frame").toInt(), int(MAV_FRAME_MISSION));
+    QCOMPARE(speed.value("params").toArray(), QJsonArray({1, 5, -1, 0, 0, 0, 0}));
+    const QJsonObject takeoff = items.at(1).toObject();
+    QCOMPARE(takeoff.value("command").toInt(), int(MAV_CMD_NAV_TAKEOFF));
+    const QJsonArray takeoff_params = takeoff.value("params").toArray();
+    QCOMPARE(takeoff_params.size(), 7);
+    QCOMPARE(takeoff_params.at(4).toDouble(), 47.397742);
+    QCOMPARE(takeoff_params.at(5).toDouble(), 8.545594);
+    QCOMPARE(takeoff_params.at(6).toDouble(), 30.0);
+    for (qsizetype i = 0; i < points.size(); ++i)
+    {
+        QVERIFY(i + 2 < items.size());
+        const QJsonObject item = items.at(i + 2).toObject();
+        QCOMPARE(item.value("command").toInt(), int(MAV_CMD_NAV_WAYPOINT));
+        QCOMPARE(item.value("frame").toInt(), int(MAV_FRAME_GLOBAL_RELATIVE_ALT));
+        const QJsonArray params = item.value("params").toArray();
+        QCOMPARE(params.size(), 7);
+        const QVariantMap expected = points.at(i).toMap();
+        QCOMPARE(params.at(4).toDouble(), expected.value("latitude").toDouble());
+        QCOMPARE(params.at(5).toDouble(), expected.value("longitude").toDouble());
+        QCOMPARE(params.at(6).toDouble(), i == 1 ? 40.0 : 30.0);
+    }
+    QCOMPARE(items.last().toObject().value("command").toInt(), int(MAV_CMD_NAV_RETURN_TO_LAUNCH));
+    QVERIFY(service.draft().value("summaryText").toString().contains(QStringLiteral("40")));
+}
+
+void MissionPlanningServiceTest::nativeLanding()
+{
+    MissionPlanningService service;
+    QVariantMap input = request();
+    input.insert("end_action", "land");
+    input.insert("landing_altitude_m", -10.0);
+    QVERIFY(service.createDraft(input).value("ok").toBool());
+    const QJsonArray items = service.missionDocument().value("items").toArray();
+    QVERIFY(!items.isEmpty());
+    const QJsonObject landing = items.last().toObject();
+    QCOMPARE(landing.value("command").toInt(), int(MAV_CMD_NAV_LAND));
+    QCOMPARE(landing.value("frame").toInt(), int(MAV_FRAME_GLOBAL_RELATIVE_ALT));
+    const QJsonArray params = landing.value("params").toArray();
+    QCOMPARE(params.size(), 7);
+    QCOMPARE(params.at(4).toDouble(), 47.3976);
+    QCOMPARE(params.at(5).toDouble(), 8.5468);
+    QCOMPARE(params.at(6).toDouble(), -10.0);
+}
+
+void MissionPlanningServiceTest::planFileRoundTrip()
+{
+    AppSettings *settings = SettingsManager::instance()->appSettings();
+    const QVariant firmware = settings->offlineEditingFirmwareClass()->rawValue();
+    const QVariant vehicle_class = settings->offlineEditingVehicleClass()->rawValue();
+    const QVariant hover_speed = settings->offlineEditingHoverSpeed()->rawValue();
+    const QVariant cruise_speed = settings->offlineEditingCruiseSpeed()->rawValue();
+    const auto restore_settings = qScopeGuard(
+        [&]()
+        {
+            settings->offlineEditingFirmwareClass()->setRawValue(firmware);
+            settings->offlineEditingVehicleClass()->setRawValue(vehicle_class);
+            settings->offlineEditingHoverSpeed()->setRawValue(hover_speed);
+            settings->offlineEditingCruiseSpeed()->setRawValue(cruise_speed);
+        });
+    MissionPlanningService service;
+    QVERIFY(service.createDraft(request()).value("ok").toBool());
+    PlanMasterController source;
+    source.setFlyView(false);
+    source.start();
+    QString error;
+    QVERIFY2(source.missionController()->load(service.missionDocument(), error), qPrintable(error));
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    const QString path = directory.filePath(QStringLiteral("draft.plan"));
+    source.saveToFile(path);
+    QFile saved(path);
+    QVERIFY(saved.open(QIODevice::ReadOnly));
+    const QJsonObject file_mission = QJsonDocument::fromJson(saved.readAll()).object().value("mission").toObject();
+    QCOMPARE(executionItems(file_mission), executionItems(service.missionDocument()));
+    QCOMPARE(file_mission.value("plannedHomePosition"), service.missionDocument().value("plannedHomePosition"));
+    PlanMasterController reloaded;
+    reloaded.setFlyView(false);
+    reloaded.start();
+    reloaded.loadFromFile(path);
+    const QJsonObject restored = reloaded.saveToJson().object().value("mission").toObject();
+    QCOMPARE(executionItems(restored), executionItems(file_mission));
+    QCOMPARE(restored.value("plannedHomePosition"), file_mission.value("plannedHomePosition"));
+    auto *items = reloaded.missionController()->visualItems();
+    QVERIFY(items && items->count() > 1);
+    auto *settings_item = qobject_cast<MissionSettingsItem *>(items->get(0));
+    QVERIFY(settings_item && settings_item->speedSection()->specifyFlightSpeed());
+    QCOMPARE(settings_item->speedSection()->flightSpeed()->rawValue().toDouble(), 5.0);
+}
+
+void MissionPlanningServiceTest::nativeDraftIsolation()
+{
+    AppSettings *settings = SettingsManager::instance()->appSettings();
+    const QVariant firmware = settings->offlineEditingFirmwareClass()->rawValue();
+    const QVariant vehicle_class = settings->offlineEditingVehicleClass()->rawValue();
+    const QVariant default_altitude = settings->defaultMissionItemAltitude()->rawValue();
+    PlanMasterController editor;
+    editor.setFlyView(false);
+    editor.start();
+    editor.missionController()->insertSimpleMissionItem(QGeoCoordinate(31.2, 121.5), -1);
+    const QJsonDocument before = editor.saveToJson();
+    const bool is_dirty = editor.dirty();
+    MissionPlanningService service;
+    QVERIFY(service.createDraft(request()).value("ok").toBool());
+    MissionController *preview = service.previewController();
+    const QJsonObject generated = service.missionDocument();
+    QVariantMap invalid = request();
+    invalid.insert("mission_speed_m_s", -1);
+    QVERIFY(!service.createDraft(invalid).value("ok").toBool());
+    QCOMPARE(service.previewController(), preview);
+    QCOMPARE(service.missionDocument(), generated);
+    QCOMPARE(editor.saveToJson(), before);
+    QCOMPARE(editor.dirty(), is_dirty);
+    const QVariantMap draft = service.draft();
+    QVERIFY(
+        service.cancelDraft(draft.value("draftId").toString(), draft.value("revision").toInt()).value("ok").toBool());
+    QVERIFY(!service.previewController());
+    QVERIFY(service.missionDocument().isEmpty());
+    QCOMPARE(editor.saveToJson(), before);
+    QCOMPARE(editor.dirty(), is_dirty);
+    QCOMPARE(settings->offlineEditingFirmwareClass()->rawValue(), firmware);
+    QCOMPARE(settings->offlineEditingVehicleClass()->rawValue(), vehicle_class);
+    QCOMPARE(settings->defaultMissionItemAltitude()->rawValue(), default_altitude);
 }
