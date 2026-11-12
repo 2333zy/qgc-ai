@@ -1,6 +1,6 @@
 /**
  * @file MissionDraftPanel.qml
- * @brief Edit deterministic draft inputs and request an explicit application to the plan.
+ * @brief Edit isolated drafts and request separate native application or upload confirmation.
  * @author Codex
  * @date 2026-11-12
  * @ingroup QmlControls
@@ -34,6 +34,7 @@ Rectangle {
 
     signal previewRequested()
     signal applyRequested(string draftId, int revision)
+    signal uploadRequested(string draftId, int revision)
     signal closeRequested()
 
     function numberFromText(value) {
@@ -431,10 +432,27 @@ Rectangle {
                 onClicked: root.applyRequested(root.currentDraft.draftId, root.currentDraft.revision)
             }
             QGCButton {
+                objectName: "uploadMissionDraftButton"
+                Layout.fillWidth: true
+                text: qsTr("应用并上传")
+                enabled: root.hasDraft && !root.hasPendingEdits && !root.hasExternalChanges
+                         && !root.currentDraft.hasUnappliedRequirements
+                         && !!root.planController && !root.planController.offline
+                         && !root.planController.syncInProgress
+                         && ["uploading", "awaiting_readback", "reading_back"].indexOf(
+                             root.service.uploadState.state) < 0
+                onClicked: root.uploadRequested(root.currentDraft.draftId, root.currentDraft.revision)
+            }
+            MissionUploadPanel {
+                Layout.fillWidth: true
+                service: root.service
+            }
+            QGCButton {
                 objectName: "cancelMissionDraftButton"
                 Layout.fillWidth: true
                 text: qsTr("取消草稿")
-                enabled: root.hasDraft
+                enabled: root.hasDraft && ["uploading", "awaiting_readback", "reading_back"].indexOf(
+                             root.service.uploadState.state) < 0
                 onClicked: root.discardDraft()
             }
         }

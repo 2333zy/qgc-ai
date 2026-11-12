@@ -9,9 +9,9 @@
 
 /**
  * @file PlanView.qml
- * @brief Native plan editor and isolated local draft map previews.
- * @author QGroundControl contributors; Codex (M3 additions)
- * @date 2026-11-12 (M3 additions)
+ * @brief Native plan editing, isolated draft previews and human-approved verified uploads.
+ * @author QGroundControl contributors; Codex (M3/M4 additions)
+ * @date 2026-11-12 (M3/M4 additions)
  * @ingroup QmlControls
  */
 
@@ -129,8 +129,10 @@ Item {
         mainWindow.showMessageDialog(qsTr("无法应用草稿"), messages.join("\n"))
     }
 
-    function requestDraftApplication(draftId, revision) {
-        const proposal = mission_planning_service_.prepareApplication(_planMasterController, draftId, revision)
+    function requestDraftApplication(draftId, revision, shouldUpload) {
+        const proposal = shouldUpload
+            ? mission_planning_service_.prepareUpload(_planMasterController, draftId, revision)
+            : mission_planning_service_.prepareApplication(_planMasterController, draftId, revision)
         if (!proposal.ok) {
             draftApplicationError(proposal)
             return
@@ -143,15 +145,17 @@ Item {
         QGCPopupDialog {
             property var proposal
             objectName: "missionDraftApplicationDialog"
-            title: qsTr("应用航线草稿")
+            title: proposal.shouldUpload ? qsTr("确认应用并上传航线") : qsTr("应用航线草稿")
             buttons: Dialog.Apply | Dialog.Cancel
             onAccepted: {
-                const result = mission_planning_service_.applyToPlan(proposal.applicationId)
+                const result = proposal.shouldUpload
+                    ? mission_planning_service_.applyAndUpload(proposal.applicationId)
+                    : mission_planning_service_.applyToPlan(proposal.applicationId)
                 if (!result.ok) {
                     draftApplicationError(result)
                     return
                 }
-                is_draft_panel_open_ = false
+                is_draft_panel_open_ = !!proposal.shouldUpload
                 _planMasterController.fitViewportToItems()
             }
             onRejected: mission_planning_service_.dismissApplication(proposal.applicationId)
@@ -167,6 +171,20 @@ Item {
                     Layout.fillWidth: true
                     wrapMode: Text.Wrap
                     text: proposal.summaryText
+                    textFormat: Text.PlainText
+                }
+                QGCLabel {
+                    Layout.fillWidth: true
+                    wrapMode: Text.Wrap
+                    visible: !!proposal.shouldUpload && !!proposal.hasUnsavedChanges
+                    text: qsTr("当前还有未保存的规划编辑；确认后将替换，请先保存需要保留的内容。")
+                    textFormat: Text.PlainText
+                }
+                QGCLabel {
+                    Layout.fillWidth: true
+                    wrapMode: Text.Wrap
+                    visible: !!proposal.shouldUpload && !!proposal.currentSummary
+                    text: qsTr("替换前的本地任务：\n") + (proposal.currentSummary || "")
                     textFormat: Text.PlainText
                 }
             }
@@ -901,7 +919,8 @@ Item {
                 service: mission_planning_service_
                 planController: _planMasterController
                 onCloseRequested: is_draft_panel_open_ = false
-                onApplyRequested: (draftId, revision) => requestDraftApplication(draftId, revision)
+                onApplyRequested: (draftId, revision) => requestDraftApplication(draftId, revision, false)
+                onUploadRequested: (draftId, revision) => requestDraftApplication(draftId, revision, true)
                 onPreviewRequested: {
                     toolStrip.allAddClickBoolsOff()
                     _root.fitMissionDraft()

@@ -20,4 +20,5 @@ class MissionDraftUiTest : public UnitTest
     void mainWindowApplication();
     void externalDraftUpdates();
     void aiPreviewNavigation();
+    void confirmedUploadAndAutomaticExplanation();
 };

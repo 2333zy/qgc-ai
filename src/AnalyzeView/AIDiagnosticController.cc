@@ -451,6 +451,10 @@ QString AIDiagnosticController::_standardSystemPrompt() const
               "execute arbitrary shell/MAVLink commands. "
               "Local mission planning is supported via get_mission_draft, create_mission_draft and "
               "update_mission_draft. "
+              "The missionUpload context contains native human-approved upload and aircraft readback facts. "
+              "Only verified=true confirms a reviewed upload version. An upload ACK alone is not verification. "
+              "After upload, explain get_mission_plan aircraft facts rather than the old draft; "
+              "takeoff still requires the separate native human button. No tool can apply or upload a mission. "
               "These tools only change an isolated local preview. They cannot apply to PlanView, upload, write "
               "parameters "
               "or start flight; those actions require the separate human UI. "
@@ -3025,6 +3029,8 @@ QJsonObject AIDiagnosticController::_buildRequestContext(Vehicle *vehicle, const
         truncated);
     context.insert(QStringLiteral("linkStatus"), _buildLinkStatusJson(vehicle));
     context.insert(QStringLiteral("missionDraft"), MissionDraftTools::snapshot(qgcApp()->missionPlanningService()));
+    context.insert(QStringLiteral("missionUpload"),
+                   QJsonObject::fromVariantMap(qgcApp()->missionPlanningService()->uploadState()));
     return context;
 }
 

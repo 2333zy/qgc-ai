@@ -9,9 +9,9 @@
 
 /**
  * @file AIAssistantView.qml
- * @brief Retained AI conversations, local draft facts and application-owned flight tasks.
- * @author Codex (M1/M3 updates)
- * @date 2026-11-11
+ * @brief Retained AI conversations, verified mission upload facts and human flight proposals.
+ * @author Codex (M1/M3/M4 updates)
+ * @date 2026-11-12 (M4 updates)
  * @ingroup AnalyzeView
  */
 import QtQuick
@@ -29,6 +29,9 @@ Item {
     property bool compactMode: false
     property bool tasksExpanded: true
     readonly property var localDraft: QGroundControl.missionPlanningService.draft
+    property string queuedUploadId: ""
+    property string explainedUploadId: ""
+    property int uploadExplanationAttempts: 0
 
     QGCPalette {
         id: qgcPal
@@ -36,6 +39,14 @@ Item {
 
     AIDiagnosticController {
         id: aiController
+    }
+
+    Component.onCompleted: {
+        const upload = QGroundControl.missionPlanningService.uploadState
+        if (upload.verified) {
+            root.queuedUploadId = upload.uploadId
+            uploadExplanationTimer.restart()
+        }
     }
 
     ColumnLayout {
@@ -117,8 +128,63 @@ Item {
             aiController.askWithEvidence(question, consoleEvidence.text)
         }
 
+        function explainVerifiedUpload() {
+            const upload = QGroundControl.missionPlanningService.uploadState
+            if (!root.queuedUploadId || !upload.verified || upload.uploadId !== root.queuedUploadId) {
+                root.queuedUploadId = ""
+                return
+            }
+            if (aiController.busy) {
+                return
+            }
+            const vehicle = QGroundControl.multiVehicleManager.activeVehicle
+            if (!vehicle || vehicle.id !== upload.vehicleId) {
+                root.queuedUploadId = ""
+                return
+            }
+            // The first MISSION_CURRENT can follow readback. Allow up to three seconds for its first sample.
+            if (QGroundControl.flightTaskService.missionReadiness.currentMissionIndex < 0
+                    && root.uploadExplanationAttempts < 6) {
+                root.uploadExplanationAttempts++
+                uploadExplanationTimer.restart()
+                return
+            }
+            root.explainedUploadId = root.queuedUploadId
+            root.queuedUploadId = ""
+            pageRoot.appendTranscript(qsTr("QGC"), qsTr("航线上传与回读核对通过，正在准备飞机实际任务的说明。"))
+            aiController.ask(qsTr("我要执行刚刚上传并核实的航线，请说明飞行顺序并准备起飞确认"))
+        }
+
+        Connections {
+            target: QGroundControl.missionPlanningService
+            function onUploadStateChanged() {
+                const upload = QGroundControl.missionPlanningService.uploadState
+                if (!upload.verified) {
+                    root.queuedUploadId = ""
+                    return
+                }
+                if (upload.uploadId !== root.explainedUploadId) {
+                    root.queuedUploadId = upload.uploadId
+                    root.uploadExplanationAttempts = 0
+                    uploadExplanationTimer.restart()
+                }
+            }
+        }
+
+        Timer {
+            id: uploadExplanationTimer
+            interval: 500
+            onTriggered: pageRoot.explainVerifiedUpload()
+        }
+
         Connections {
             target: aiController
+
+            function onBusyChanged() {
+                if (!aiController.busy && root.queuedUploadId) {
+                    uploadExplanationTimer.restart()
+                }
+            }
 
             function onAnswerReady(answer) {
                 pageRoot.appendTranscript(qsTranslate("AIDiagnosticPage", "AI"), answer)
@@ -216,7 +282,7 @@ Item {
                     Layout.fillWidth: true
                     text: root.localDraft.hasUnappliedRequirements
                         ? qsTr("返航高度要求待处理；当前草稿只能预览。")
-                        : qsTr("请查看地图并人工应用到规划，随后使用原有上传入口。")
+                        : qsTr("请查看地图并确认“应用并上传”；核实后 AI 将说明任务，起飞仍由你确认。")
                     wrapMode: Text.WordWrap
                 }
                 QGCButton {
@@ -226,6 +292,11 @@ Item {
                     onClicked: QGroundControl.missionPlanningService.requestPreview()
                 }
             }
+        }
+
+        MissionUploadPanel {
+            objectName: "aiMissionUploadPanel"
+            Layout.fillWidth: true
         }
 
         QGCFlickable {

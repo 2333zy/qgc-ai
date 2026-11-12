@@ -23,13 +23,17 @@
 #include <QtTest/QSignalSpy>
 #include <QtTest/QTest>
 
+#include "AIAssistantSettings.h"
 #include "AppSettings.h"
-#include "MissionPlanningService.h"
+#include "FlightTaskService.h"
 #include "MissionDraftTools.h"
+#include "MissionManager.h"
+#include "MissionPlanningService.h"
 #include "PlanMasterController.h"
 #include "QGCApplication.h"
 #include "QGCCorePlugin.h"
 #include "SettingsManager.h"
+#include "Vehicle.h"
 
 namespace
 {
@@ -214,6 +218,75 @@ void MissionDraftUiTest::inputPreviewAndCancel()
     QVERIFY(QMetaObject::invokeMethod(panel, "discardDraft"));
     QVERIFY(!service.hasDraft());
     QCOMPARE(editor.saveToJson(), original);
+    verifyDraftWarnings(warnings);
+}
+
+void MissionDraftUiTest::confirmedUploadAndAutomaticExplanation()
+{
+    Fact *prompts = SettingsManager::instance()->appSettings()->firstRunPromptIdsShown();
+    Fact *endpoint = SettingsManager::instance()->aiAssistantSettings()->endpointUrl();
+    QVERIFY(prompts && endpoint);
+    const QVariant previous_prompts = prompts->rawValue();
+    const QVariant previous_endpoint = endpoint->rawValue();
+    const auto restore = qScopeGuard(
+        [&]()
+        {
+            prompts->setRawValue(previous_prompts);
+            endpoint->setRawValue(previous_endpoint);
+        });
+    prompts->setRawValue(QStringLiteral("1,2"));
+    endpoint->setRawValue(QString());
+    _connectMockLink();
+    MissionPlanningService *service = qgcApp()->missionPlanningService();
+    QVERIFY(service);
+    QVERIFY(service->createDraft(uiRequest()).value("ok").toBool());
+    QGCCorePlugin *core = QGCCorePlugin::instance();
+    QScopedPointer<QQmlApplicationEngine> engine(core->createQmlApplicationEngine(nullptr));
+    QSignalSpy warnings(engine.data(), &QQmlEngine::warnings);
+    core->createRootWindow(engine.data());
+    QCOMPARE(engine->rootObjects().size(), 1);
+    auto *window = qobject_cast<QQuickWindow *>(engine->rootObjects().first());
+    QVERIFY(window);
+    window->resize(1600, 1000);
+    QVERIFY(QTest::qWaitForWindowExposed(window));
+    QVERIFY(QMetaObject::invokeMethod(window, "showAIAssistant", Q_ARG(QVariant, false)));
+    service->requestPreview();
+    auto *panel = window->findChild<QQuickItem *>(QStringLiteral("missionDraftPanel"));
+    QVERIFY(panel);
+    QTRY_VERIFY(panel->isVisible());
+    auto *upload = panel->findChild<QObject *>(QStringLiteral("uploadMissionDraftButton"));
+    QVERIFY(upload);
+    QTRY_VERIFY(upload->property("enabled").toBool());
+    QSignalSpy sent(_vehicle->missionManager(), &MissionManager::sendComplete);
+    QVERIFY(QMetaObject::invokeMethod(upload, "clicked"));
+    QTRY_VERIFY(window->findChild<QObject *>(QStringLiteral("missionDraftApplicationDialog")));
+    QObject *dialog = window->findChild<QObject *>(QStringLiteral("missionDraftApplicationDialog"));
+    QTRY_VERIFY(dialog->property("opened").toBool());
+    QVERIFY(dialog->property("proposal").toMap().value("shouldUpload").toBool());
+    QCOMPARE(sent.count(), 0);
+    const QString output = qEnvironmentVariable("QGC_UNITTEST_OUTPUT");
+    if (!output.isEmpty())
+    {
+        QVERIFY(window->grabWindow().save(QDir(output).filePath("m4-upload-confirmation.png")));
+    }
+    QVERIFY(QMetaObject::invokeMethod(dialog, "_accept"));
+    QTRY_COMPARE_WITH_TIMEOUT(service->uploadState().value("state").toString(), QString("verified"), 15000);
+    QCOMPARE(sent.count(), 1);
+    const QString upload_id = service->uploadState().value("uploadId").toString();
+    // MockLink does not provide the real PX4 health report: explanation must still arrive with blocked takeoff.
+    QTRY_COMPARE_WITH_TIMEOUT(
+        qgcApp()->flightTaskService()->missionExecution().value("missionUpload").toMap().value("uploadId").toString(),
+        upload_id, 10000);
+    QVERIFY(!qgcApp()->flightTaskService()->missionExecution().value("awaitingExplanation").toBool());
+    QCOMPARE(_mockLink->receivedMavCommandCount(MAV_CMD_COMPONENT_ARM_DISARM), 0);
+    QCOMPARE(_mockLink->receivedMavCommandCount(MAV_CMD_DO_SET_MODE), 0);
+    QObject *status = window->findChild<QObject *>(QStringLiteral("missionUploadEvidence"));
+    QVERIFY(status);
+    QVERIFY(status->property("text").toString().contains(QStringLiteral("已通过")));
+    if (!output.isEmpty())
+    {
+        QVERIFY(window->grabWindow().save(QDir(output).filePath("m4-upload-verified.png")));
+    }
     verifyDraftWarnings(warnings);
 }
 
