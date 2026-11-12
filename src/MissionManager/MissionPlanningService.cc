@@ -250,8 +250,21 @@ QByteArray planSignature(PlanMasterController &target)
 }
 }  // namespace
 
-MissionPlanningService::MissionPlanningService(QObject *parent) : QObject(parent), uploads_(this)
+MissionPlanningService::MissionPlanningService(QObject *parent) : QObject(parent), uploads_(this), return_service_(this)
 {
+    connect(
+        &return_service_, &MissionReturnService::changed, this,
+        [this]()
+        {
+            emit returnSettingsChanged();
+            emit draftChanged();
+            const QVariantMap binding = uploads_.state().value("returnSetting").toMap();
+            if (!binding.isEmpty() &&
+                !return_service_.bindingProblems(MultiVehicleManager::instance()->activeVehicle(), binding).isEmpty())
+            {
+                uploads_.invalidate(tr("本次航线关联的返航配置已变化，请重新核实并上传。"));
+            }
+        });
     connect(&uploads_, &MissionUploadService::changed, this, &MissionPlanningService::uploadStateChanged);
     connect(&uploads_, &MissionUploadService::verified, this,
             [this]()
@@ -288,9 +301,66 @@ MissionUploadService *MissionPlanningService::uploads()
     return &uploads_;
 }
 
+QVariantMap MissionPlanningService::returnSettings() const
+{
+    return return_service_.configuration();
+}
+
+QVariantMap MissionPlanningService::returnSettingState() const
+{
+    return return_service_.state();
+}
+
+MissionReturnService *MissionPlanningService::returnService()
+{
+    return &return_service_;
+}
+
+QVariantMap MissionPlanningService::prepareReturnSetting(const QString &draftId, int expectedRevision)
+{
+    if (!matchesVersion(draftId, expectedRevision))
+    {
+        return {{"ok", false}, {"statusText", tr("草稿版本已变化，请重新核对返航要求。")}};
+    }
+    if (uploads_.busy())
+    {
+        return {{"ok", false}, {"statusText", tr("航线正在同步，请等待完成后再操作返航设置。")}};
+    }
+    return return_service_.prepare(draft_);
+}
+
+QVariantMap MissionPlanningService::confirmReturnSetting(const QString &confirmationId)
+{
+    return return_service_.confirm(confirmationId, draft_);
+}
+
+void MissionPlanningService::dismissReturnSetting(const QString &confirmationId)
+{
+    return_service_.dismiss(confirmationId);
+}
+
 QVariantMap MissionPlanningService::draft() const
 {
-    return draft_;
+    QVariantMap result = draft_;
+    if (result.isEmpty())
+    {
+        return result;
+    }
+    const QVariantMap binding = return_service_.verifiedBinding(draft_);
+    QVariantList pending;
+    const QVariantMap mission = draft_.value("mission").toMap();
+    if (mission.contains("requested_return_altitude_m") && binding.isEmpty())
+    {
+        pending.append(QVariantMap{{"field", "requested_return_altitude_m"},
+                                   {"value", mission.value("requested_return_altitude_m")},
+                                   {"unit", "m"},
+                                   {"status", "not_verified"},
+                                   {"message", tr("返航高度要求待核实，请人工确认设置并等待回读通过。")}});
+    }
+    result.insert("returnSetting", binding);
+    result.insert("pendingRequirements", pending);
+    result.insert("hasUnappliedRequirements", !pending.isEmpty());
+    return result;
 }
 
 QVariantMap MissionPlanningService::validation() const
@@ -324,7 +394,7 @@ QVariantMap MissionPlanningService::failure(const QString &field, const QString 
     validation_ = {{"ok", false}, {"errors", errors.toVariantList()}};
     emit validationChanged();
     QVariantMap result = validation_;
-    result.insert("draft", draft_);
+    result.insert("draft", draft());
     return result;
 }
 
@@ -352,7 +422,7 @@ QVariantMap MissionPlanningService::storeDraft(const QVariantMap &request, bool 
     {
         emit validationChanged();
         QVariantMap result = validation_;
-        result.insert("draft", draft_);
+        result.insert("draft", draft());
         return result;
     }
     const QByteArray content = QJsonDocument(normalized).toJson(QJsonDocument::Compact);
@@ -387,7 +457,7 @@ QVariantMap MissionPlanningService::storeDraft(const QVariantMap &request, bool 
                                        {"value", normalized.value("requested_return_altitude_m").toDouble()},
                                        {"unit", "m"},
                                        {"status", "not_applied"},
-                                       {"message", tr("指定返航高度尚未写入飞控；本阶段只能预览此要求。")}});
+                                       {"message", tr("返航高度要求待人工确认设置和回读核实。")}});
         }
         draft_ = {{"draftId", id},
                   {"revision", revision},
@@ -400,6 +470,7 @@ QVariantMap MissionPlanningService::storeDraft(const QVariantMap &request, bool 
                   {"hasUnappliedRequirements", !pending.isEmpty()}};
         clearApplication();
         uploads_.invalidate(tr("草稿版本已更新，请重新核对并确认上传。"));
+        return_service_.invalidate(tr("草稿版本已更新，返航高度要求需要重新核实。"));
         // Retain the old QObject tree until QML has switched its bindings to the new preview.
         auto previous = std::move(preview_);
         preview_ = std::move(candidate);
@@ -408,7 +479,7 @@ QVariantMap MissionPlanningService::storeDraft(const QVariantMap &request, bool 
     }
     emit validationChanged();
     QVariantMap result = validation_;
-    result.insert("draft", draft_);
+    result.insert("draft", draft());
     return result;
 }
 
@@ -419,6 +490,10 @@ QVariantMap MissionPlanningService::cancelDraft(const QString &draftId, int expe
         return failure("revision", tr("草稿版本已变化，请读取当前草稿后重试。"), "version_conflict");
     }
     draft_.clear();
+    if (return_service_.busy() || return_service_.state().value("state").toString() == "prepared")
+    {
+        return_service_.invalidate(tr("草稿已取消，返航要求不再绑定此草稿；已发送写入不会自动回滚。"));
+    }
     clearApplication();
     auto previous = std::move(preview_);
     mission_document_ = {};
@@ -452,9 +527,13 @@ QString MissionPlanningService::applicationError(PlanMasterController *target) c
     {
         return tr("本阶段只支持 PX4 多旋翼普通航线。");
     }
-    if (draft_.value("hasUnappliedRequirements").toBool())
+    if (return_service_.busy())
     {
-        return tr("指定返航高度尚未应用。若决定使用当前飞控设置，请移除高度要求后重新生成草稿。");
+        return tr("返航设置正在同步，请等待完成。");
+    }
+    if (draft().value("hasUnappliedRequirements").toBool())
+    {
+        return tr("返航高度要求尚未核实。请先人工确认返航设置并等待回读通过。");
     }
     return {};
 }
@@ -623,7 +702,7 @@ QVariantMap MissionPlanningService::consumeApplication(const QString &applicatio
     {
         return failure("plan", load_error, "application_failed");
     }
-    if (should_upload && !uploads_.start(target, draft_))
+    if (should_upload && !uploads_.start(target, draft()))
     {
         return failure("upload", tr("草稿已应用到本地规划，但上传未开始。请重新核对连接并确认上传。"),
                        "upload_not_started");

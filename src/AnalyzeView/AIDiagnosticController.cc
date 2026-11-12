@@ -15,27 +15,6 @@
  * @ingroup AnalyzeView
  */
 #include "AIDiagnosticController.h"
-#include "AIDiagnosticContextBuilder.h"
-#include "AIAssistantSettings.h"
-#include "AIProviderPreset.h"
-#include "AIToolSchema.h"
-#include "Fact.h"
-#include "FactGroup.h"
-#include "FlightTaskService.h"
-#include "HealthAndArmingCheckReport.h"
-#include "MAVLinkProtocol.h"
-#include "MultiVehicleManager.h"
-#include "MissionDraftTools.h"
-#include "MissionPlanSummary.h"
-#include "MissionPlanningService.h"
-#include "ParameterManager.h"
-#include "PX4DiagnosticEvidence.h"
-#include "QGCMAVLink.h"
-#include "QGCApplication.h"
-#include "QmlObjectListModel.h"
-#include "SettingsManager.h"
-#include "Vehicle.h"
-#include "VehicleLinkManager.h"
 
 #include <QtCore/QByteArray>
 #include <QtCore/QDateTime>
@@ -53,9 +32,31 @@
 #include <QtNetwork/QNetworkRequest>
 #include <QtNetwork/QSslSocket>
 #include <QtPositioning/QGeoCoordinate>
-
 #include <cmath>
 #include <utility>
+
+#include "AIAssistantSettings.h"
+#include "AIDiagnosticContextBuilder.h"
+#include "AIProviderPreset.h"
+#include "AIToolSchema.h"
+#include "Fact.h"
+#include "FactGroup.h"
+#include "FlightTaskService.h"
+#include "HealthAndArmingCheckReport.h"
+#include "MAVLinkProtocol.h"
+#include "MissionDraftTools.h"
+#include "MissionPlanSummary.h"
+#include "MissionPlanningService.h"
+#include "MissionReturnSettings.h"
+#include "MultiVehicleManager.h"
+#include "PX4DiagnosticEvidence.h"
+#include "ParameterManager.h"
+#include "QGCApplication.h"
+#include "QGCMAVLink.h"
+#include "QmlObjectListModel.h"
+#include "SettingsManager.h"
+#include "Vehicle.h"
+#include "VehicleLinkManager.h"
 
 namespace {
 
@@ -453,6 +454,11 @@ QString AIDiagnosticController::_standardSystemPrompt() const
               "update_mission_draft. "
               "The missionUpload context contains native human-approved upload and aircraft readback facts. "
               "Only verified=true confirms a reviewed upload version. An upload ACK alone is not verification. "
+              "Use get_return_settings for actual PX4 return parameters and metadata. "
+              "requested_return_altitude_m is a minimum height above the return destination, not GPS altitude. "
+              "The user confirms a dedicated native setting operation; no tool writes parameters. "
+              "Readback, mission upload and takeoff are separate facts. Do not promise an exact return height "
+              "or automatic landing from RTL_RETURN_ALT alone. Missing parameters stay unknown. "
               "After upload, explain get_mission_plan aircraft facts rather than the old draft; "
               "takeoff still requires the separate native human button. No tool can apply or upload a mission. "
               "These tools only change an isolated local preview. They cannot apply to PlanView, upload, write "
@@ -1154,7 +1160,18 @@ QJsonArray AIDiagnosticController::_buildToolDefinitions() const
                               "Returns a content revision, actual items, altitude references, explicit speed commands, "
                               "end action, item descriptions and unknowns. No vehicle commands are sent. "
                               "Unavailable or unsynchronized cached items are not an executable plan. "
-                              "Return height/landing settings and duration are unknown unless independently read.")},
+                              "Use get_return_settings for cached return configuration; duration remains unknown.")},
+                         {QStringLiteral("parameters"), emptyParameters}}}},
+        QJsonObject{
+            {QStringLiteral("type"), QStringLiteral("function")},
+            {QStringLiteral("function"),
+             QJsonObject{{QStringLiteral("name"), QStringLiteral("get_return_settings")},
+                         {QStringLiteral("description"),
+                          QStringLiteral("Read cached PX4 return parameters with units, metadata, missing fields "
+                                         "and return/landing caveats. Does not write or refresh parameters. "
+                                         "RTL_RETURN_ALT is a default minimum above the return destination, "
+                                         "affected by the actual return type and cone; never promise an exact "
+                                         "height, Home destination or landing from this parameter alone.")},
                          {QStringLiteral("parameters"), emptyParameters}}}},
         QJsonObject{
             {QStringLiteral("type"), QStringLiteral("function")},
@@ -1578,7 +1595,8 @@ bool AIDiagnosticController::_buildAIToolCommand(const QJsonObject &toolCall, Pe
     if (MissionDraftTools::handles(toolName) || toolName == QStringLiteral("get_vehicle_status") ||
         toolName == QStringLiteral("get_fact_group") || toolName == QStringLiteral("get_parameter") ||
         toolName == QStringLiteral("search_parameters") || toolName == QStringLiteral("get_health_report") ||
-        toolName == QStringLiteral("get_mission_plan") || toolName == QStringLiteral("get_mission_readiness") ||
+        toolName == QStringLiteral("get_mission_plan") || toolName == QStringLiteral("get_return_settings") ||
+        toolName == QStringLiteral("get_mission_readiness") ||
         toolName == QStringLiteral("prepare_mission_execution") || toolName == QStringLiteral("get_link_status"))
     {
         builtCommand.executionKind = ToolExecutionImmediate;
@@ -1796,6 +1814,18 @@ QJsonObject AIDiagnosticController::_executeImmediateToolCommand(const PendingCo
     }
     if (vehicle->firmwareType() != MAV_AUTOPILOT_PX4) {
         return _toolResultObject(toolCommand.toolCallId, toolCommand.toolName, toolCommand.arguments, QStringLiteral("unsupported"), tr("The AI vehicle information tools currently support PX4 vehicles only."));
+    }
+
+    if (toolCommand.toolName == QStringLiteral("get_return_settings"))
+    {
+        const QVariantMap settings = MissionReturnSettings::snapshot(vehicle);
+        const QString status = vehicle->vehicleLinkManager()->communicationLost() ? QStringLiteral("stale")
+                               : settings.value("available").toBool()             ? QStringLiteral("ok")
+                                                                                  : QStringLiteral("unavailable");
+        QJsonObject result = _toolResultObject(toolCommand.toolCallId, toolCommand.toolName, toolCommand.arguments,
+                                               status, tr("读取返航参数缓存，不代表已写入或回读核实。"));
+        result.insert("data", QJsonObject::fromVariantMap(settings));
+        return result;
     }
 
     if (toolCommand.toolName == QStringLiteral("get_mission_plan"))
@@ -3029,6 +3059,10 @@ QJsonObject AIDiagnosticController::_buildRequestContext(Vehicle *vehicle, const
         truncated);
     context.insert(QStringLiteral("linkStatus"), _buildLinkStatusJson(vehicle));
     context.insert(QStringLiteral("missionDraft"), MissionDraftTools::snapshot(qgcApp()->missionPlanningService()));
+    context.insert(QStringLiteral("returnSettings"),
+                   QJsonObject::fromVariantMap(MissionReturnSettings::snapshot(vehicle)));
+    context.insert(QStringLiteral("returnSettingOperation"),
+                   QJsonObject::fromVariantMap(qgcApp()->missionPlanningService()->returnSettingState()));
     context.insert(QStringLiteral("missionUpload"),
                    QJsonObject::fromVariantMap(qgcApp()->missionPlanningService()->uploadState()));
     return context;

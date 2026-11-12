@@ -294,6 +294,7 @@ bool MissionUploadService::start(PlanMasterController *target, const QVariantMap
               {"draftId", draft.value("draftId")},
               {"revision", draft.value("revision")},
               {"contentHash", draft.value("contentHash")},
+              {"returnSetting", draft.value("returnSetting")},
               {"vehicleId", vehicle_->id()},
               {"vehicleUid", QString::number(vehicle_->vehicleUID())},
               {"uploadAcknowledged", false},

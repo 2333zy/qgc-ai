@@ -9,6 +9,14 @@
 
 #pragma once
 
+/**
+ * @file MockLink.h
+ * @brief Native MAVLink simulator with scoped return-parameter fault injection for protocol tests.
+ * @author Original contributors: see Git history; Codex (M5 test hooks)
+ * @date 2026-11-12 (M5 test hooks)
+ * @ingroup Comms
+ */
+
 #include "PX4/px4_custom_mode.h"
 #include "LinkInterface.h"
 #include "MAVLinkLib.h"
@@ -96,6 +104,25 @@ public:
     enum class MissionStartFailure { None, IgnoreMode, DenyArm, ArmAckWithoutState, IgnoreArm };
     void setMissionStartFailure(MissionStartFailure failure) { _missionStartFailure.store(failure); }
     void setBattery2VoltageAvailable(bool available) { _battery2VoltageAvailable.store(available); }
+
+    enum class ReturnParameterFailure
+    {
+        None,
+        RejectWrite,
+        IgnoreWrite,
+        IgnoreReadback,
+        MismatchReadback
+    };
+    /** @param failure Failure applied only to RTL_RETURN_ALT, for return-setting protocol tests. */
+    void setReturnParameterFailure(ReturnParameterFailure failure)
+    {
+        return_parameter_failure_.store(failure);
+    }
+    /** @return Number of RTL_RETURN_ALT PARAM_SET messages observed, including native retries. */
+    int returnParameterWriteCount() const
+    {
+        return return_parameter_write_count_.load();
+    }
 
     static MockLink *startPX4MockLink(bool sendStatusText, MockConfiguration::FailureMode_t failureMode = MockConfiguration::FailNone);
     static MockLink *startGenericMockLink(bool sendStatusText, MockConfiguration::FailureMode_t failureMode = MockConfiguration::FailNone);
@@ -209,6 +236,8 @@ private:
     const MAV_TYPE _vehicleType = MAV_TYPE_QUADROTOR;
     const bool _sendStatusText = false;
     const MockConfiguration::FailureMode_t _failureMode = MockConfiguration::FailNone;
+    std::atomic<ReturnParameterFailure> return_parameter_failure_{ReturnParameterFailure::None};
+    std::atomic<int> return_parameter_write_count_{0};
     const uint8_t _vehicleSystemId = 0;
     const double _vehicleLatitude = 0.0;
     const double _vehicleLongitude = 0.0;

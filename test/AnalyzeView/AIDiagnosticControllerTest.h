@@ -32,6 +32,7 @@ private slots:
     void _localMissionRequestDoesNotUseNetwork();
     void _missionToolsCannotAuthorizeFlight();
     void _missionPlanToolReadsVehicleOnly();
+    void _returnSettingsToolIsReadOnly();
     void _missionRequestUsesModel_data();
     void _missionRequestUsesModel();
     void _modelCanPrepareAdditionalMissionExpression();

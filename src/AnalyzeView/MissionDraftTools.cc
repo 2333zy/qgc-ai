@@ -79,8 +79,9 @@ QJsonObject missionSchema()
          {"landing_altitude_m", numberSchema(-MAX_ALTITUDE_M, MAX_ALTITUDE_M,
                                              "Required only for land: ground height relative to Home in metres.")},
          {"requested_return_altitude_m", numberSchema(MIN_ALTITUDE_M, MAX_ALTITUDE_M,
-                                                      "Optional RTL height requirement, recorded as NOT APPLIED. "
-                                                      "Blocks applying the draft until resolved by the human.")}},
+                                                      "Optional minimum return height above the destination, "
+                                                      "in metres, not GPS altitude. Blocks applying until the "
+                                                      "human confirms native setting and readback succeeds.")}},
         {"coordinate_frame", "altitude_reference", "origin", "takeoff_altitude_m", "default_altitude_m",
          "mission_speed_m_s", "waypoints", "end_action"});
 }

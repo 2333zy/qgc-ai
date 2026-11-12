@@ -170,7 +170,7 @@ void MissionPlanningServiceTest::pendingReturnHeightAndLanding()
     QVERIFY(service.draft().value("hasUnappliedRequirements").toBool());
     const QVariantList pending = service.draft().value("pendingRequirements").toList();
     QCOMPARE(pending.size(), 1);
-    QCOMPARE(pending.first().toMap().value("status").toString(), QStringLiteral("not_applied"));
+    QCOMPARE(pending.first().toMap().value("status").toString(), QStringLiteral("not_verified"));
     input.insert("end_action", "land");
     QVERIFY(!service.createDraft(input).value("ok").toBool());
     input.remove("requested_return_altitude_m");

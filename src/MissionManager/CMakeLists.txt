@@ -40,6 +40,10 @@ target_sources(${CMAKE_PROJECT_NAME}
         MissionManager.h
         MissionPlanningService.cc
         MissionPlanningService.h
+        MissionReturnSettings.cc
+        MissionReturnSettings.h
+        MissionReturnService.cc
+        MissionReturnService.h
         MissionUploadService.cc
         MissionUploadService.h
         MissionSettingsItem.cc

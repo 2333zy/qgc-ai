@@ -14,6 +14,7 @@
 #include <QtCore/QVariantMap>
 #include <memory>
 
+#include "MissionReturnService.h"
 #include "MissionUploadService.h"
 
 class MissionController;
@@ -30,6 +31,8 @@ class MissionPlanningService : public QObject
     Q_PROPERTY(bool hasDraft READ hasDraft NOTIFY draftChanged)
     Q_PROPERTY(MissionController *previewController READ previewController NOTIFY draftChanged)
     Q_PROPERTY(QVariantMap uploadState READ uploadState NOTIFY uploadStateChanged)
+    Q_PROPERTY(QVariantMap returnSettings READ returnSettings NOTIFY returnSettingsChanged)
+    Q_PROPERTY(QVariantMap returnSettingState READ returnSettingState NOTIFY returnSettingsChanged)
 
    public:
     /** @brief Create an empty local service. @param parent Qt lifetime owner, optionally null. */
@@ -51,6 +54,21 @@ class MissionPlanningService : public QObject
     QVariantMap uploadState() const;
     /** @return Application-owned verifier used to bind a reviewed mission to a flight session. */
     MissionUploadService *uploads();
+    /** @return The active aircraft's return parameter cache, metadata and unknowns. */
+    QVariantMap returnSettings() const;
+    /** @return Human confirmation, parameter ACK and readback evidence. */
+    QVariantMap returnSettingState() const;
+    /** @return Application-owned return verifier used by flight confirmations. */
+    MissionReturnService *returnService();
+    /**
+     * @param draftId Reviewed draft identity. @param expectedRevision Reviewed draft version.
+     * @return Native confirmation proposal, never a parameter write.
+     */
+    Q_INVOKABLE QVariantMap prepareReturnSetting(const QString &draftId, int expectedRevision);
+    /** @param confirmationId Single-use native proposal token. @return Whether synchronization started. */
+    Q_INVOKABLE QVariantMap confirmReturnSetting(const QString &confirmationId);
+    /** @param confirmationId Proposal to dismiss without writing. */
+    Q_INVOKABLE void dismissReturnSetting(const QString &confirmationId);
 
     /** @brief Ask the native UI to show the current local preview; ignored when there is no draft. */
     Q_INVOKABLE void requestPreview();
@@ -122,6 +140,7 @@ class MissionPlanningService : public QObject
     void validationChanged();
     void previewRequested();
     void uploadStateChanged();
+    void returnSettingsChanged();
 
    private:
     QVariantMap storeDraft(const QVariantMap &request, bool is_replacement);
@@ -145,5 +164,6 @@ class MissionPlanningService : public QObject
     QElapsedTimer application_age_;
     QList<QMetaObject::Connection> application_connections_;
     MissionUploadService uploads_;
+    MissionReturnService return_service_;
     static constexpr int APPLICATION_TIMEOUT_MS = 120000;
 };

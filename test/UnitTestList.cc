@@ -74,6 +74,8 @@
 #include "MissionItemTest.h"
 #include "MissionManagerTest.h"
 #include "MissionPlanningServiceTest.h"
+#include "MissionReturnServiceTest.h"
+#include "MissionReturnSettingsTest.h"
 #include "MissionSettingsTest.h"
 #include "MissionUploadServiceTest.h"
 #include "PlanMasterControllerTest.h"
@@ -204,6 +206,8 @@ int runTests(bool stress, QStringView unitTestOptions)
     UT_REGISTER_TEST(MissionControllerManagerTest)
     UT_REGISTER_TEST(MissionControllerTest)
     UT_REGISTER_TEST(MissionPlanningServiceTest)
+    UT_REGISTER_TEST(MissionReturnSettingsTest)
+    UT_REGISTER_TEST(MissionReturnServiceTest)
     UT_REGISTER_TEST(MissionUploadServiceTest)
     UT_REGISTER_TEST(MissionDraftUiTest)
     UT_REGISTER_TEST(MissionItemTest)

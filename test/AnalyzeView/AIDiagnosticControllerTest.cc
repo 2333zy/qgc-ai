@@ -1124,7 +1124,7 @@ void AIDiagnosticControllerTest::_automaticQueriesKeepToolLoop_test()
     QTRY_COMPARE_WITH_TIMEOUT(answers.count(), 1, 5000);
     QCOMPARE(endpoint.requests.size(), 2);
     QCOMPARE(endpoint.requests.first().value(QStringLiteral("tools")).toArray().size(),
-             13 + MissionDraftTools::definitions().size());
+             14 + MissionDraftTools::definitions().size());
     QCOMPARE(endpoint.requests.first().value(QStringLiteral("tool_choice")).toString(), QStringLiteral("auto"));
 }
 
@@ -1356,6 +1356,26 @@ void AIDiagnosticControllerTest::_missionPlanToolReadsVehicleOnly()
     QVERIFY(data.value("hasExplicitSpeed").toBool());
     QCOMPARE(_mockLink->receivedMavCommandCount(MAV_CMD_COMPONENT_ARM_DISARM), 0);
     QCOMPARE(_mockLink->receivedMavCommandCount(MAV_CMD_DO_SET_MODE), 0);
+}
+
+void AIDiagnosticControllerTest::_returnSettingsToolIsReadOnly()
+{
+    AIDiagnosticController controller;
+    QCOMPARE(_immediateToolResult(controller, "get_return_settings").value("status").toString(),
+             QStringLiteral("unavailable"));
+    _connectMockLink();
+    controller._bindRequestVehicle(_vehicle);
+    Fact *height = _vehicle->parameterManager()->getParameter(-1, "RTL_RETURN_ALT");
+    QSignalSpy writes(height, &Fact::containerRawValueChanged);
+    const QJsonObject result = _immediateToolResult(controller, "get_return_settings");
+    QCOMPARE(result.value("status").toString(), QStringLiteral("ok"));
+    const QJsonObject data = result.value("data").toObject();
+    QCOMPARE(data.value("source").toString(), QStringLiteral("vehicle_parameter_cache"));
+    QVERIFY(data.value("unknownParameters").toArray().contains("RTL_TYPE"));
+    QVERIFY(data.value("parameters").toObject().value("RTL_RETURN_ALT").toObject().value("available").toBool());
+    QVERIFY(!data.value("parameterWritePerformed").toBool());
+    QCOMPARE(writes.count(), 0);
+    QCOMPARE(_mockLink->receivedMavCommandCount(MAV_CMD_COMPONENT_ARM_DISARM), 0);
 }
 
 void AIDiagnosticControllerTest::_missionRequestUsesModel_data()

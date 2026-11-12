@@ -9,9 +9,9 @@
 
 /**
  * @file MockLink.cc
- * @brief Simulated vehicle protocol with synchronized worker shutdown before channel release.
- * @author Codex (disconnect lifecycle update)
- * @date 2026-11-11
+ * @brief Simulated vehicle protocol with synchronized shutdown and scoped return-parameter test failures.
+ * @author Codex (disconnect lifecycle and M5 test hooks); original contributors: see Git history
+ * @date 2026-11-12 (M5 test hooks; disconnect lifecycle update 2026-11-11)
  * @ingroup Comms
  */
 #include "MockLink.h"
@@ -891,6 +891,21 @@ void MockLink::_handleParamSet(const mavlink_message_t &msg)
     Q_ASSERT(_mapParamName2Value[componentId].contains(paramId));
     Q_ASSERT(request.param_type == _mapParamName2MavParamType[componentId][paramId]);
 
+    const bool is_return_height = QString::fromLatin1(paramId) == "RTL_RETURN_ALT";
+    const ReturnParameterFailure return_failure = return_parameter_failure_.load();
+    if (is_return_height)
+    {
+        ++return_parameter_write_count_;
+        if (return_failure == ReturnParameterFailure::IgnoreWrite)
+        {
+            return;
+        }
+    }
+    // A rejected PARAM_SET echoes the unchanged value; the basic parameter protocol has no separate denial ACK.
+    if (is_return_height && return_failure == ReturnParameterFailure::RejectWrite)
+    {
+        request.param_value = _floatUnionForParam(componentId, paramId);
+    }
     // Save the new value
     _setParamFloatUnionIntoMap(componentId, paramId, request.param_value);
 
@@ -968,16 +983,30 @@ void MockLink::_handleParamRequestRead(const mavlink_message_t &msg)
         return;
     }
 
-    (void) mavlink_msg_param_value_pack_chan(
+    float returned_value = _floatUnionForParam(componentId, paramId);
+    if (QString::fromLatin1(paramId) == "RTL_RETURN_ALT" && return_parameter_write_count_.load() > 0)
+    {
+        const ReturnParameterFailure failure = return_parameter_failure_.load();
+        if (failure == ReturnParameterFailure::IgnoreReadback)
+        {
+            return;
+        }
+        if (failure == ReturnParameterFailure::MismatchReadback)
+        {
+            // Deliberately report a height one metre above the write, leaving stored aircraft data unchanged.
+            returned_value += 1.0F;
+        }
+    }
+    (void)mavlink_msg_param_value_pack_chan(
         _vehicleSystemId,
-        componentId,                                               // component id
+        componentId,  // component id
         mavlinkChannel(),
-        &responseMsg,                                              // Outgoing message
-        paramId,                                                   // Parameter name
-        _floatUnionForParam(componentId, paramId),                 // Parameter value
-        _mapParamName2MavParamType[componentId][paramId],          // Parameter type
-        _mapParamName2Value[componentId].count(),                  // Total number of parameters
-        _mapParamName2Value[componentId].keys().indexOf(paramId)   // Index of this parameter
+        &responseMsg,                                             // Outgoing message
+        paramId,                                                  // Parameter name
+        returned_value,                                           // Parameter value
+        _mapParamName2MavParamType[componentId][paramId],         // Parameter type
+        _mapParamName2Value[componentId].count(),                 // Total number of parameters
+        _mapParamName2Value[componentId].keys().indexOf(paramId)  // Index of this parameter
     );
     respondWithMavlinkMessage(responseMsg);
 }

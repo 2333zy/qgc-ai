@@ -148,7 +148,7 @@ void MissionDraftToolsTest::pendingReturnHeight()
     QVERIFY(service.draft().value("hasUnappliedRequirements").toBool());
     const QVariantList pending = service.draft().value("pendingRequirements").toList();
     QCOMPARE(pending.size(), 1);
-    QCOMPARE(pending.first().toMap().value("status").toString(), QStringLiteral("not_applied"));
+    QCOMPARE(pending.first().toMap().value("status").toString(), QStringLiteral("not_verified"));
 }
 
 void MissionDraftToolsTest::offlineAndScope()
