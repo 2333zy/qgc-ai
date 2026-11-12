@@ -19709,6 +19709,14 @@ ROTATION_NONE indicates component points in direction of flight.</source>
       <source>Review the route and click Take off within %1 seconds. No flight command has been sent.</source>
       <translation>请核对航线，并在 %1 秒内点击“起飞”。目前未发送飞行指令。</translation>
     </message>
+    <message>
+      <source>Reviewing flight-controller permission and route facts.</source>
+      <translation>正在核对飞控任务许可和航线信息。</translation>
+    </message>
+    <message>
+      <source>The explanation did not finish. No takeoff confirmation is available.</source>
+      <translation>任务说明未完成，尚未开放起飞确认。请重新发起请求。</translation>
+    </message>
   </context>
   <context>
     <name>AIMissionPanel</name>

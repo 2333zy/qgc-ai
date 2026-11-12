@@ -192,17 +192,23 @@ QVariantMap FlightTaskService::missionReadiness() const
     };
 }
 
-QVariantMap FlightTaskService::prepareMissionExecution(Vehicle *expectedVehicle)
+QVariantMap FlightTaskService::prepareMissionExecution(Vehicle *expectedVehicle, bool should_wait_for_explanation)
 {
-    if (!expectedVehicle || expectedVehicle != _activeVehicle) {
+    if (!expectedVehicle || expectedVehicle != _activeVehicle)
+    {
         return {{QStringLiteral("state"), QStringLiteral("rejected")},
                 {QStringLiteral("statusText"), tr("The request does not match the active aircraft.")}};
     }
     _refreshMissionExecution();
     // Repeated proposals never replace the aircraft/route binding or renew the deadline.
     const QString state = _missionExecution.value(QStringLiteral("state")).toString();
-    if (_missionStartInProgress() || state == QStringLiteral("awaiting_confirmation")
-        || (state == QStringLiteral("started") && _missionVehicle == expectedVehicle && (expectedVehicle->armed() || expectedVehicle->flying()))) return _missionExecution;
+    if (_missionStartInProgress() || _missionExecution.value(QStringLiteral("awaitingExplanation")).toBool() ||
+        state == QStringLiteral("awaiting_confirmation") ||
+        (state == QStringLiteral("started") && _missionVehicle == expectedVehicle &&
+         (expectedVehicle->armed() || expectedVehicle->flying())))
+    {
+        return _missionExecution;
+    }
 
     _missionVehicle = expectedVehicle;
     _armCommandSent = false;
@@ -213,20 +219,30 @@ QVariantMap FlightTaskService::prepareMissionExecution(Vehicle *expectedVehicle)
         {QStringLiteral("requestId"), QUuid::createUuid().toString(QUuid::WithoutBraces)},
         {QStringLiteral("vehicleId"), expectedVehicle->id()},
         {QStringLiteral("readinessSource"), QStringLiteral("flight_controller")},
+        {QStringLiteral("readiness"), _requestedReadiness},
+        {QStringLiteral("awaitingExplanation"), should_wait_for_explanation},
         {QStringLiteral("missionSignature"), _requestedReadiness.value(QStringLiteral("missionSignature"))},
         {QStringLiteral("mission"), _missionSnapshot.value(QStringLiteral("mission")).toObject().toVariantMap()},
-        {QStringLiteral("missionPlan"), MissionPlanSummary::build(
-            _missionSnapshot.value(QStringLiteral("mission")).toObject()).toVariantMap()},
+        {QStringLiteral("missionPlan"),
+         MissionPlanSummary::build(_missionSnapshot.value(QStringLiteral("mission")).toObject()).toVariantMap()},
         {QStringLiteral("home"), _missionSnapshot.value(QStringLiteral("home")).toObject().toVariantMap()},
         {QStringLiteral("createdAtUtc"), now.toString(Qt::ISODateWithMs)},
-        {QStringLiteral("expiresAtUtc"), now.addMSecs(_confirmationTimeoutMs).toString(Qt::ISODateWithMs)},
-        {QStringLiteral("completePreflight"), false}
-    };
-    _confirmationAge.start();
+        {QStringLiteral("expiresAtUtc"),
+         should_wait_for_explanation ? QString() : now.addMSecs(_confirmationTimeoutMs).toString(Qt::ISODateWithMs)},
+        {QStringLiteral("completePreflight"), false}};
+    _confirmationAge.invalidate();
+    if (!should_wait_for_explanation)
+    {
+        _confirmationAge.start();
+    }
     const QStringList problems = _confirmationProblems();
     if (!problems.isEmpty())
     {
         _setMissionState(QStringLiteral("blocked"), tr("Mission execution cannot be confirmed."), problems);
+    }
+    else if (should_wait_for_explanation)
+    {
+        _setMissionState(QStringLiteral("reviewing"), tr("Reviewing flight-controller permission and route facts."));
     }
     else
     {
@@ -236,6 +252,38 @@ QVariantMap FlightTaskService::prepareMissionExecution(Vehicle *expectedVehicle)
                              .arg(_confirmationTimeoutMs / MILLISECONDS_PER_SECOND));
         _missionTimer.start();
     }
+    return _missionExecution;
+}
+
+QVariantMap FlightTaskService::completeMissionExplanation(const QString &requestId)
+{
+    if (requestId.isEmpty() || requestId != _missionExecution.value(QStringLiteral("requestId")).toString() ||
+        !_missionExecution.value(QStringLiteral("awaitingExplanation")).toBool())
+    {
+        return _missionExecution;
+    }
+
+    // Re-read permission and the bound route after network/tool latency, before exposing a human authorization.
+    _refreshMissionExecution();
+    if (requestId != _missionExecution.value(QStringLiteral("requestId")).toString())
+    {
+        return _missionExecution;
+    }
+    _missionExecution.insert(QStringLiteral("awaitingExplanation"), false);
+    if (_missionExecution.value(QStringLiteral("state")).toString() != QStringLiteral("reviewing"))
+    {
+        emit missionExecutionChanged();
+        return _missionExecution;
+    }
+
+    constexpr int MILLISECONDS_PER_SECOND = 1000;
+    _confirmationAge.start();
+    _missionExecution.insert(
+        QStringLiteral("expiresAtUtc"),
+        QDateTime::currentDateTimeUtc().addMSecs(_confirmationTimeoutMs).toString(Qt::ISODateWithMs));
+    _setMissionState(QStringLiteral("awaiting_confirmation"),
+                     tr("Review the route and click Take off within %1 seconds. No flight command has been sent.")
+                         .arg(_confirmationTimeoutMs / MILLISECONDS_PER_SECOND));
     return _missionExecution;
 }
 
@@ -297,20 +345,37 @@ void FlightTaskService::_refreshMissionExecution()
         QMetaObject::invokeMethod(this, &FlightTaskService::_advanceMissionStart, Qt::QueuedConnection);
         return;
     }
-    if (_missionExecution.value(QStringLiteral("state")).toString() != QStringLiteral("awaiting_confirmation")) return;
-    if (_confirmationAge.elapsed() >= _confirmationTimeoutMs) {
+    const QString state = _missionExecution.value(QStringLiteral("state")).toString();
+    if (state != QStringLiteral("awaiting_confirmation") && state != QStringLiteral("reviewing"))
+    {
+        return;
+    }
+    if (state == QStringLiteral("awaiting_confirmation") && _confirmationAge.elapsed() >= _confirmationTimeoutMs)
+    {
         _setMissionState(QStringLiteral("expired"), tr("Mission confirmation expired. Request a new confirmation."));
         return;
     }
     const QStringList problems = _confirmationProblems();
-    if (!problems.isEmpty()) _setMissionState(QStringLiteral("invalidated"), tr("Mission confirmation is no longer valid."), problems);
+    if (!problems.isEmpty())
+    {
+        _setMissionState(QStringLiteral("invalidated"), tr("Mission confirmation is no longer valid."), problems);
+    }
 }
 
 void FlightTaskService::cancelMissionExecution(const QString &requestId)
 {
-    if (requestId.isEmpty() || requestId != _missionExecution.value(QStringLiteral("requestId")).toString()
-        || _missionExecution.value(QStringLiteral("state")).toString() != QStringLiteral("awaiting_confirmation")) return;
-    _setMissionState(QStringLiteral("cancelled"), tr("Mission request cancelled. No flight command has been sent."));
+    const bool is_awaiting_explanation = _missionExecution.value(QStringLiteral("awaitingExplanation")).toBool();
+    if (requestId.isEmpty() || requestId != _missionExecution.value(QStringLiteral("requestId")).toString() ||
+        (!is_awaiting_explanation &&
+         _missionExecution.value(QStringLiteral("state")).toString() != QStringLiteral("awaiting_confirmation")))
+    {
+        return;
+    }
+    _missionExecution.insert(QStringLiteral("awaitingExplanation"), false);
+    _setMissionState(QStringLiteral("cancelled"),
+                     is_awaiting_explanation
+                         ? tr("The explanation did not finish. No takeoff confirmation is available.")
+                         : tr("Mission request cancelled. No flight command has been sent."));
 }
 
 void FlightTaskService::_setMissionState(const QString &state, const QString &text, const QStringList &reasons)
@@ -318,8 +383,15 @@ void FlightTaskService::_setMissionState(const QString &state, const QString &te
     _missionExecution.insert(QStringLiteral("state"), state);
     _missionExecution.insert(QStringLiteral("statusText"), text);
     _missionExecution.insert(QStringLiteral("reasons"), reasons);
-    if (state == QStringLiteral("awaiting_confirmation") || _missionStartInProgress()) _missionTimer.start();
-    else _missionTimer.stop();
+    if (state == QStringLiteral("awaiting_confirmation") || state == QStringLiteral("reviewing") ||
+        _missionStartInProgress())
+    {
+        _missionTimer.start();
+    }
+    else
+    {
+        _missionTimer.stop();
+    }
     _sessions.updateStartup(_missionExecution.value(QStringLiteral("requestId")).toString(), state, text, _armCommandSent);
     emit missionExecutionChanged();
 }

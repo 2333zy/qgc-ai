@@ -125,6 +125,120 @@ void FlightTaskServiceTest::_proposalBindingAndCancellation()
     QVERIFY(!_vehicle->armed());
 }
 
+void FlightTaskServiceTest::_explanationBeforeTakeoffCard()
+{
+    _connectMockLink();
+    FlightTaskService service;
+    QVERIFY(_prepareReady(service));
+    const QVariantMap review = service.prepareMissionExecution(_vehicle, true);
+    const QString id = review.value("requestId").toString();
+    QCOMPARE(review.value("state").toString(), QStringLiteral("reviewing"));
+    QVERIFY(review.value("awaitingExplanation").toBool());
+    QVERIFY(review.value("readiness").toMap().value("canConfirm").toBool());
+    QVERIFY(review.value("expiresAtUtc").toString().isEmpty());
+    service.confirmMissionExecution(id);
+    QCOMPARE(service.missionExecution(), review);
+
+    QQmlEngine engine;
+    engine.addImportPath(QStringLiteral("qrc:/qml"));
+    QQmlComponent component(&engine, QUrl(QStringLiteral("qrc:/qml/QGroundControl/AnalyzeView/AIMissionPanel.qml")));
+    QVERIFY2(component.isReady(), qPrintable(component.errorString()));
+    const QVariantMap properties{{QStringLiteral("taskService"), QVariant::fromValue<QObject *>(&service)}};
+    QScopedPointer<QObject> panel(component.createWithInitialProperties(properties));
+    QVERIFY2(panel, qPrintable(component.errorString()));
+    auto *visual = qobject_cast<QQuickItem *>(panel.data());
+    QVERIFY(visual);
+    // Effective visibility requires a displayed parent, so test the same window lifecycle as the assistant.
+    QQuickWindow window;
+    visual->setParentItem(window.contentItem());
+    visual->setWidth(720);
+    window.resize(720, 600);
+    window.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&window));
+    QVERIFY(!panel->property("visible").toBool());
+    QObject *button = panel->findChild<QObject *>(QStringLiteral("confirmMissionExecutionButton"));
+    QVERIFY(button);
+    QVERIFY(!button->property("enabled").toBool());
+
+    QCOMPARE(service.completeMissionExplanation("wrong-request"), review);
+    const QVariantMap published = service.completeMissionExplanation(id);
+    QCOMPARE(published.value("state").toString(), QStringLiteral("awaiting_confirmation"));
+    QVERIFY(!published.value("awaitingExplanation").toBool());
+    QCOMPARE(published.value("missionPlan"), review.value("missionPlan"));
+    QTRY_VERIFY(panel->property("visible").toBool());
+    QTRY_VERIFY(button->property("enabled").toBool());
+    QCOMPARE(service.completeMissionExplanation(id), published);
+    QCOMPARE(service.prepareMissionExecution(_vehicle, true), published);
+    QCOMPARE(_mockLink->receivedMavCommandCount(MAV_CMD_COMPONENT_ARM_DISARM), 0);
+    QCOMPARE(_mockLink->receivedMavCommandCount(MAV_CMD_DO_SET_MODE), 0);
+    service.cancelMissionExecution(id);
+    // The synchronized route remains reusable after cancellation; no upload is needed while current item is 0.
+    const QVariantMap retry = service.prepareMissionExecution(_vehicle, true);
+    QCOMPARE(retry.value("state").toString(), QStringLiteral("reviewing"));
+    QCOMPARE(retry.value("missionPlan"), published.value("missionPlan"));
+    QVERIFY(retry.value("requestId") != published.value("requestId"));
+    service.cancelMissionExecution(retry.value("requestId").toString());
+}
+
+void FlightTaskServiceTest::_explanationRevalidation_data()
+{
+    QTest::addColumn<QString>("change");
+    QTest::newRow("route-changed") << QStringLiteral("route");
+    QTest::newRow("permission-withdrawn") << QStringLiteral("permission");
+    QTest::newRow("cancelled") << QStringLiteral("cancel");
+}
+
+void FlightTaskServiceTest::_explanationRevalidation()
+{
+    QFETCH(QString, change);
+    _connectMockLink();
+    FlightTaskService service;
+    QVERIFY(_prepareReady(service));
+    const QVariantMap review = service.prepareMissionExecution(_vehicle, true);
+    const QString id = review.value("requestId").toString();
+    if (change == QStringLiteral("route"))
+    {
+        const auto &items = _vehicle->missionManager()->missionItems();
+        QVERIFY(items.size() > 1);
+        items.at(1)->setParam7(80);
+    }
+    else if (change == QStringLiteral("permission"))
+    {
+        _vehicle->healthAndArmingCheckReport()->update(MAV_COMP_ID_AUTOPILOT1, permissionResults(false), 0);
+    }
+    else
+    {
+        service.cancelMissionExecution(id);
+    }
+    const QVariantMap result = service.completeMissionExplanation(id);
+    QCOMPARE(result.value("state").toString(),
+             change == QStringLiteral("cancel") ? QStringLiteral("cancelled") : QStringLiteral("invalidated"));
+    QVERIFY(!result.value("awaitingExplanation").toBool());
+    QCOMPARE(result.value("requestId"), review.value("requestId"));
+    QCOMPARE(result.value("missionPlan"), review.value("missionPlan"));
+    service.confirmMissionExecution(id);
+    QCOMPARE(_mockLink->receivedMavCommandCount(MAV_CMD_COMPONENT_ARM_DISARM), 0);
+    QCOMPARE(_mockLink->receivedMavCommandCount(MAV_CMD_DO_SET_MODE), 0);
+}
+
+void FlightTaskServiceTest::_confirmationDeadlineStartsAfterExplanation()
+{
+    _connectMockLink();
+    FlightTaskService service;
+    QVERIFY(_prepareReady(service));
+    // A zero human-review timeout must not expire the preceding explanation stage.
+    service._confirmationTimeoutMs = 0;
+    const QVariantMap review = service.prepareMissionExecution(_vehicle, true);
+    service._refreshMissionExecution();
+    QCOMPARE(service.missionExecution().value("state").toString(), QStringLiteral("reviewing"));
+    const QVariantMap published = service.completeMissionExplanation(review.value("requestId").toString());
+    QCOMPARE(published.value("state").toString(), QStringLiteral("awaiting_confirmation"));
+    QVERIFY(!published.value("expiresAtUtc").toString().isEmpty());
+    service._refreshMissionExecution();
+    QCOMPARE(service.missionExecution().value("state").toString(), QStringLiteral("expired"));
+    QCOMPARE(_mockLink->receivedMavCommandCount(MAV_CMD_COMPONENT_ARM_DISARM), 0);
+}
+
 void FlightTaskServiceTest::_proposalInvalidation_data()
 {
     QTest::addColumn<QString>("change");

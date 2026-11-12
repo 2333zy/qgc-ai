@@ -19,9 +19,10 @@ Rectangle {
     readonly property var execution: taskService.missionExecution
     readonly property var missionPlan: execution.missionPlan || {}
     readonly property bool awaitingConfirmation: execution.state === "awaiting_confirmation"
+        && !execution.awaitingExplanation
     property bool detailsExpanded: false
 
-    visible: !!execution.requestId
+    visible: !!execution.requestId && !execution.awaitingExplanation
     implicitHeight: content.implicitHeight + ScreenTools.defaultFontPixelHeight
     color: panelPalette.window
     border.color: execution.state === "started" ? panelPalette.colorGreen : panelPalette.warningText

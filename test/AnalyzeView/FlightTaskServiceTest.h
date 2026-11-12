@@ -19,6 +19,10 @@ private slots:
     void _nativeReadiness_data();
     void _nativeReadiness();
     void _proposalBindingAndCancellation();
+    void _explanationBeforeTakeoffCard();
+    void _explanationRevalidation_data();
+    void _explanationRevalidation();
+    void _confirmationDeadlineStartsAfterExplanation();
     void _proposalInvalidation_data();
     void _proposalInvalidation();
     void _proposalRequiresMissionStart_data();

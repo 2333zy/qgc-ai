@@ -41,12 +41,19 @@ public:
     /**
      * @brief Bind uploaded mission facts to a proposal without sending flight commands.
      * @param expectedVehicle Aircraft that must still be the active vehicle.
+     * @param should_wait_for_explanation Keep confirmation unavailable until the explanation finishes.
      * @return Proposal state, route facts and native permission; repeated proposals keep their deadline.
      */
-    QVariantMap prepareMissionExecution(Vehicle *expectedVehicle);
+    QVariantMap prepareMissionExecution(Vehicle *expectedVehicle, bool should_wait_for_explanation = false);
     /**
-     * @brief Cancel an awaiting proposal without affecting commands already sent.
-     * @param requestId Exact identifier of the current awaiting proposal.
+     * @brief Publish a reviewed proposal only after its explanation and current local checks succeed.
+     * @param requestId Identifier of the proposal whose explanation has finished.
+     * @return Current proposal state; a cancelled or invalidated proposal cannot become confirmable again.
+     */
+    QVariantMap completeMissionExplanation(const QString &requestId);
+    /**
+     * @brief Cancel an explanation or awaiting proposal without affecting commands already sent.
+     * @param requestId Exact identifier of the current proposal.
      */
     Q_INVOKABLE void cancelMissionExecution(const QString &requestId);
     /**
@@ -87,7 +94,7 @@ private:
     QVariantMap _missionExecution;
     QVariantMap _requestedReadiness;
     QJsonObject _missionSnapshot;
-    // Allow time for the model's route explanation and human review; repeated proposals never renew it.
+    // Human review starts after the explanation; repeated proposals never renew its deadline.
     static constexpr int DEFAULT_CONFIRMATION_TIMEOUT_MS = 120000;
     int _confirmationTimeoutMs = DEFAULT_CONFIRMATION_TIMEOUT_MS;
     QElapsedTimer _stepAge;

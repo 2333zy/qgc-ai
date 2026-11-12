@@ -270,9 +270,12 @@ void AIDiagnosticController::_answerMissionLocally(const QString &question, cons
 {
     _setErrorText(QString());
     const QVariantMap plan = execution.value(QStringLiteral("missionPlan")).toMap();
+    const QString permission_text =
+        execution.value(QStringLiteral("readiness")).toMap().value(QStringLiteral("statusText")).toString();
     QStringList lines{
         tr("AI explanation is unavailable; the following facts are generated locally from the uploaded route."),
-        plan.value(QStringLiteral("summaryText")).toString(), execution.value(QStringLiteral("statusText")).toString()};
+        permission_text.isEmpty() ? execution.value(QStringLiteral("statusText")).toString() : permission_text,
+        plan.value(QStringLiteral("summaryText")).toString()};
     lines.append(plan.value(QStringLiteral("unknowns")).toStringList());
     lines.append(execution.value(QStringLiteral("reasons")).toStringList());
     lines.removeAll(QString());
@@ -280,6 +283,7 @@ void AIDiagnosticController::_answerMissionLocally(const QString &question, cons
     _appendConversationMessage(QStringLiteral("user"), question);
     _appendConversationMessage(QStringLiteral("assistant"), answer);
     emit answerReady(answer);
+    qgcApp()->flightTaskService()->completeMissionExplanation(execution.value(QStringLiteral("requestId")).toString());
 }
 
 void AIDiagnosticController::askWithEvidence(const QString &question, const QString &consoleText)
@@ -296,14 +300,12 @@ void AIDiagnosticController::askWithEvidence(const QString &question, const QStr
 
     Vehicle *vehicle = MultiVehicleManager::instance()->activeVehicle();
     QVariantMap mission_execution;
-    if (isMissionExecutionRequest(trimmedQuestion))
+    const bool is_mission_execution_request = isMissionExecutionRequest(trimmedQuestion);
+    if (is_mission_execution_request && (!configured() || vehicle == nullptr || !vehicle->px4Firmware()))
     {
-        mission_execution = qgcApp()->flightTaskService()->prepareMissionExecution(vehicle);
-        if (!configured() || vehicle == nullptr || !vehicle->px4Firmware())
-        {
-            _answerMissionLocally(trimmedQuestion, mission_execution);
-            return;
-        }
+        mission_execution = qgcApp()->flightTaskService()->prepareMissionExecution(vehicle, true);
+        _answerMissionLocally(trimmedQuestion, mission_execution);
+        return;
     }
     bool attachmentTruncated = false;
     const QString attachedConsoleText = _trimConsoleContext(consoleText, &attachmentTruncated);
@@ -342,6 +344,13 @@ void AIDiagnosticController::askWithEvidence(const QString &question, const QStr
 
     _setErrorText(QString());
 
+    _clearPendingChatState();
+    _bindRequestVehicle(vehicle);
+    if (is_mission_execution_request)
+    {
+        mission_execution = qgcApp()->flightTaskService()->prepareMissionExecution(vehicle, true);
+    }
+    mission_execution_for_request_ = QJsonObject::fromVariantMap(mission_execution);
     QJsonObject context = _buildRequestContext(vehicle, consoleText, &attachmentTruncated);
     if (!mission_execution.isEmpty())
     {
@@ -370,9 +379,6 @@ void AIDiagnosticController::askWithEvidence(const QString &question, const QStr
         { QStringLiteral("content"), userContent }
     });
 
-    _clearPendingChatState();
-    _bindRequestVehicle(vehicle);
-    mission_execution_for_request_ = QJsonObject::fromVariantMap(mission_execution);
     _pendingMessages = messages;
     _remainingToolRounds = vehicle ? kMaxToolRounds : 0;
     _remainingConsoleCommands = vehicle ? kMaxConsoleCommandsPerQuestion : 0;
@@ -489,6 +495,12 @@ QString AIDiagnosticController::_standardSystemPrompt() const
               "If context.missionProposal is present, use its immutable missionPlan as the primary explanation "
               "evidence "
               "and respect its state; the human card and explanation refer to that same snapshot. "
+              "For a request to fly, first explain the native flight-controller permission and any local blocking "
+              "reasons from the proposal's readiness and reasons fields or get_mission_readiness; then describe "
+              "the bound route. This reads reported status, not a new physical sensor test. Unknown permission "
+              "does not permit takeoff. If blocked, explain how to resolve the reasons, never invite takeoff. "
+              "While awaitingExplanation is true, no takeoff button is available. QGC publishes the card only "
+              "after your final explanation and successful local revalidation. "
               "The only mission workflow is a proposal: get_mission_readiness reads native permission, and "
               "prepare_mission_execution prepares a card when the latest user wants to fly the uploaded route. "
               "Understand natural expressions such as 我要飞当前这条航线, 帮我把已上传的任务飞一遍, "
@@ -879,6 +891,9 @@ void AIDiagnosticController::_handleAssistantReply(const QJsonObject &messageObj
         _pendingQuestion.clear();
     }
 
+    // Deliver the explanation before publishing its card. Cleanup must not cancel this completed review.
+    const QString explained_request_id = mission_execution_for_request_.value(QStringLiteral("requestId")).toString();
+    mission_execution_for_request_ = QJsonObject();
     _clearPendingChatState();
     _setBusy(false);
 
@@ -888,6 +903,10 @@ void AIDiagnosticController::_handleAssistantReply(const QJsonObject &messageObj
         emit answerFinalized(answer);
     } else {
         emit answerReady(answer);
+    }
+    if (!explained_request_id.isEmpty())
+    {
+        qgcApp()->flightTaskService()->completeMissionExplanation(explained_request_id);
     }
 }
 
@@ -1168,7 +1187,8 @@ QJsonArray AIDiagnosticController::_buildToolDefinitions() const
                       "this exact proposal, including unknowns. Do not call for read-only route questions or "
                       "negated, hypothetical, quoted or historical requests. Local checks validate context, "
                       "connection, native permission and route. Only the human native Take off button authorizes "
-                      "execution. No override, force or auto-confirm arguments exist.")},
+                      "execution. The card remains unavailable until the final explanation has finished and "
+                      "local checks pass again. No override, force or auto-confirm arguments exist.")},
                  {QStringLiteral("parameters"), emptyParameters}}}},
         QJsonObject{
             {QStringLiteral("type"), QStringLiteral("function")},
@@ -1791,15 +1811,16 @@ QJsonObject AIDiagnosticController::_executeImmediateToolCommand(const PendingCo
             }
             if (mission_execution_for_request_.isEmpty())
             {
-                mission_execution_for_request_ = QJsonObject::fromVariantMap(service->prepareMissionExecution(vehicle));
+                mission_execution_for_request_ =
+                    QJsonObject::fromVariantMap(service->prepareMissionExecution(vehicle, true));
             }
             // A model's later tool round cannot replace the route or renew an expired/cancelled human request.
             QJsonObject execution = mission_execution_for_request_;
             const QJsonObject live = QJsonObject::fromVariantMap(service->missionExecution());
             if (live.value("requestId") == execution.value("requestId"))
             {
-                for (const QString &key :
-                     {QStringLiteral("state"), QStringLiteral("statusText"), QStringLiteral("reasons")})
+                for (const QString &key : {QStringLiteral("state"), QStringLiteral("statusText"),
+                                           QStringLiteral("reasons"), QStringLiteral("awaitingExplanation")})
                 {
                     execution.insert(key, live.value(key));
                 }
@@ -2671,6 +2692,17 @@ bool AIDiagnosticController::_answerContainsInternalToolMarkup(const QString &an
 void AIDiagnosticController::_clearPendingChatState()
 {
     ++_requestGeneration;
+    if (!mission_execution_for_request_.isEmpty())
+    {
+        FlightTaskService *service = qgcApp()->flightTaskService();
+        const QVariantMap execution = service->missionExecution();
+        if (execution.value(QStringLiteral("awaitingExplanation")).toBool() &&
+            execution.value(QStringLiteral("requestId")).toString() ==
+                mission_execution_for_request_.value(QStringLiteral("requestId")).toString())
+        {
+            service->cancelMissionExecution(execution.value(QStringLiteral("requestId")).toString());
+        }
+    }
     mission_execution_for_request_ = QJsonObject();
     _pendingMessages = QJsonArray();
     _pendingToolResultMessages = QJsonArray();

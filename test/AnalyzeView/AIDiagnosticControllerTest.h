@@ -38,6 +38,8 @@ private slots:
     void _readOnlyMissionQuestionCannotPrepare_data();
     void _readOnlyMissionQuestionCannotPrepare();
     void _missionModelFailureKeepsFacts();
+    void _missionModelCannotBypassBlockedPermission();
+    void _streamedMissionExplanationWaitsForFinalAnswer();
     void _missionPlanBindingSurvivesRouteChange();
     void _modelCannotReplaceBoundMissionProposal_data();
     void _modelCannotReplaceBoundMissionProposal();
