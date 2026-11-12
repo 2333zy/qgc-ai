@@ -32,8 +32,10 @@ class VideoManager;
 class UTMSPManager;
 class AirLinkManager;
 class FlightTaskService;
+class MissionPlanningService;
 
 Q_MOC_INCLUDE("FlightTaskService.h")
+Q_MOC_INCLUDE("MissionPlanningService.h")
 
 Q_MOC_INCLUDE("ADSBVehicleManager.h")
 Q_MOC_INCLUDE("FactGroup.h")
@@ -75,6 +77,7 @@ public:
 
     Q_PROPERTY(QString              appName                 READ    appName                 CONSTANT)
     Q_PROPERTY(FlightTaskService*    flightTaskService       READ    flightTaskService       CONSTANT)
+    Q_PROPERTY(MissionPlanningService *missionPlanningService READ missionPlanningService CONSTANT)
     Q_PROPERTY(LinkManager*         linkManager             READ    linkManager             CONSTANT)
     Q_PROPERTY(MultiVehicleManager* multiVehicleManager     READ    multiVehicleManager     CONSTANT)
     Q_PROPERTY(QGCMapEngineManager* mapEngineManager        READ    mapEngineManager        CONSTANT)
@@ -166,6 +169,8 @@ public:
 
     static QString appName();
     FlightTaskService*      flightTaskService();
+    /** @return Application-owned isolated local mission draft service. */
+    MissionPlanningService *missionPlanningService();
     LinkManager*            linkManager         ()  { return _linkManager; }
     MultiVehicleManager*    multiVehicleManager ()  { return _multiVehicleManager; }
     QGCMapEngineManager*    mapEngineManager    ()  { return _mapEngineManager; }

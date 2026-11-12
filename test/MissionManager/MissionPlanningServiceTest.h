@@ -24,4 +24,8 @@ class MissionPlanningServiceTest : public UnitTest
     void nativeLanding();
     void planFileRoundTrip();
     void nativeDraftIsolation();
+    void applicationPreservesOtherPlanData();
+    void applicationConflictsAndDismissal();
+    void applicationScopeAndPendingRequirements();
+    void localApplicationDoesNotCommandAircraft();
 };

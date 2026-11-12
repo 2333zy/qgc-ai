@@ -37,12 +37,16 @@ Item {
     readonly property real  _margin:                    ScreenTools.defaultFontPixelHeight * 0.5
     readonly property real  _toolsMargin:               ScreenTools.defaultFontPixelWidth * 0.75
     readonly property real  _radius:                    ScreenTools.defaultFontPixelWidth  * 0.5
-    readonly property real  _rightPanelWidth:           Math.min(width / 3, ScreenTools.defaultFontPixelWidth * 30)
+    readonly property real _rightPanelWidth:
+        Math.min(width / (is_draft_panel_open_ ? 2 : 3),
+                 ScreenTools.defaultFontPixelWidth * (is_draft_panel_open_ ? 55 : 30))
     readonly property var   _defaultVehicleCoordinate:  QtPositioning.coordinate(37.803784, -122.462276)
     readonly property bool  _waypointsOnlyMode:         QGroundControl.corePlugin.options.missionWaypointsOnly
 
     property var    _planMasterController:              planMasterController
     property var    _missionController:                 _planMasterController.missionController
+    readonly property var mission_planning_service_: QGroundControl.missionPlanningService
+    property bool is_draft_panel_open_: false
     property var    _geoFenceController:                _planMasterController.geoFenceController
     property var    _rallyPointController:              _planMasterController.rallyPointController
     property var    _visualItems:                       _missionController.visualItems
@@ -78,6 +82,59 @@ Item {
         return coordinate
     }
 
+    function draftApplicationError(result) {
+        const errors = result.errors || []
+        const messages = []
+        for (let i = 0; i < errors.length; ++i) {
+            messages.push(errors[i].message)
+        }
+        mainWindow.showMessageDialog(qsTr("无法应用草稿"), messages.join("\n"))
+    }
+
+    function requestDraftApplication(draftId, revision) {
+        const proposal = mission_planning_service_.prepareApplication(_planMasterController, draftId, revision)
+        if (!proposal.ok) {
+            draftApplicationError(proposal)
+            return
+        }
+        draftApplicationDialog.createObject(mainWindow, { proposal: proposal }).open()
+    }
+
+    Component {
+        id: draftApplicationDialog
+        QGCPopupDialog {
+            property var proposal
+            objectName: "missionDraftApplicationDialog"
+            title: qsTr("应用航线草稿")
+            buttons: Dialog.Apply | Dialog.Cancel
+            onAccepted: {
+                const result = mission_planning_service_.applyToPlan(proposal.applicationId)
+                if (!result.ok) {
+                    draftApplicationError(result)
+                    return
+                }
+                is_draft_panel_open_ = false
+                _planMasterController.fitViewportToItems()
+            }
+            onRejected: mission_planning_service_.dismissApplication(proposal.applicationId)
+            ColumnLayout {
+                width: Math.min(ScreenTools.defaultFontPixelWidth * 65, mainWindow.width * 0.7)
+                QGCLabel {
+                    Layout.fillWidth: true
+                    wrapMode: Text.Wrap
+                    text: proposal.description
+                    textFormat: Text.PlainText
+                }
+                QGCLabel {
+                    Layout.fillWidth: true
+                    wrapMode: Text.Wrap
+                    text: proposal.summaryText
+                    textFormat: Text.PlainText
+                }
+            }
+        }
+    }
+
     property bool _firstMissionLoadComplete:    false
     property bool _firstFenceLoadComplete:      false
     property bool _firstRallyLoadComplete:      false
@@ -94,7 +151,7 @@ Item {
         if(visible) {
             editorMap.zoomLevel = QGroundControl.flightMapZoom
             editorMap.center    = QGroundControl.flightMapPosition
-            if (!_planMasterController.containsItems) {
+            if (!_planMasterController.containsItems && !mission_planning_service_.hasDraft) {
                 toolStrip.simulateClick(toolStrip.fileButtonIndex)
             }
         }
@@ -410,6 +467,17 @@ Item {
             }
 
             // Add the mission item visuals to the map
+            MissionDraftMapVisual {
+                objectName: "missionDraftMapVisual"
+                map: editorMap
+                missionController: mission_planning_service_.previewController
+                isActive: _editingLayer === _layerMission && mission_planning_service_.hasDraft
+                waypointNames: {
+                    const draft = mission_planning_service_.draft
+                    return draft.mission ? draft.mission.waypoints.map(point => point.name) : []
+                }
+            }
+
             Repeater {
                 model: _missionController.visualItems
                 delegate: MissionItemMapVisual {
@@ -734,6 +802,14 @@ Item {
                         visible: _utmspEnabled
                     }
                 }
+
+                QGCButton {
+                    objectName: "openMissionDraftButton"
+                    width: parent.width
+                    visible: _editingLayer === _layerMission
+                    text: is_draft_panel_open_ ? qsTr("返回航点编辑") : qsTr("航线草稿 / 坐标规划")
+                    onClicked: is_draft_panel_open_ = !is_draft_panel_open_
+                }
             }
             //-------------------------------------------------------
             // Mission Item Editor
@@ -745,7 +821,7 @@ Item {
                 anchors.topMargin:      ScreenTools.defaultFontPixelHeight * 0.25
                 anchors.bottom:         parent.bottom
                 anchors.bottomMargin:   ScreenTools.defaultFontPixelHeight * 0.25
-                visible:                _editingLayer == _layerMission && !planControlColapsed
+                visible: _editingLayer === _layerMission && !planControlColapsed && !is_draft_panel_open_
                 QGCListView {
                     id:                 missionItemEditorListView
                     anchors.fill:       parent
@@ -774,6 +850,34 @@ Item {
                         }
                         onSelectNextNotReadyItem:   selectNextNotReady()
                     }
+                }
+            }
+            MissionDraftPanel {
+                id: missionDraftPanel
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.top: rightControls.bottom
+                anchors.topMargin: ScreenTools.defaultFontPixelHeight * 0.25
+                anchors.bottom: parent.bottom
+                visible: _editingLayer === _layerMission && !planControlColapsed && is_draft_panel_open_
+                service: mission_planning_service_
+                planController: _planMasterController
+                onCloseRequested: is_draft_panel_open_ = false
+                onApplyRequested: (draftId, revision) => requestDraftApplication(draftId, revision)
+                onPreviewRequested: {
+                    toolStrip.allAddClickBoolsOff()
+                    const controller = mission_planning_service_.previewController
+                    if (!controller || !controller.visualItems) {
+                        return
+                    }
+                    const coordinates = []
+                    for (let i = 0; i < controller.visualItems.count; ++i) {
+                        const item = controller.visualItems.get(i)
+                        if (item && item.specifiesCoordinate && item.coordinate.isValid) {
+                            coordinates.push(item.coordinate)
+                        }
+                    }
+                    mapFitFunctions.fitMapViewportToAllCoordinates(coordinates)
                 }
             }
             // GeoFence Editor

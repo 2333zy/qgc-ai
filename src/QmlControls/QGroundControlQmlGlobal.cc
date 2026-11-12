@@ -11,6 +11,7 @@
 
 #include "QGCApplication.h"
 #include "FlightTaskService.h"
+#include "MissionPlanningService.h"
 #include "QGCCorePlugin.h"
 #include "LinkManager.h"
 #include "MAVLinkProtocol.h"
@@ -111,6 +112,11 @@ void QGroundControlQmlGlobal::registerQmlTypes()
 FlightTaskService *QGroundControlQmlGlobal::flightTaskService()
 {
     return qgcApp()->flightTaskService();
+}
+
+MissionPlanningService *QGroundControlQmlGlobal::missionPlanningService()
+{
+    return qgcApp()->missionPlanningService();
 }
 
 QGroundControlQmlGlobal::QGroundControlQmlGlobal(QObject *parent)

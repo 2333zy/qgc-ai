@@ -226,6 +226,24 @@ QString describeDraft(const QJsonObject &mission)
     }
     return lines.join('\n');
 }
+
+QByteArray planSignature(PlanMasterController &target)
+{
+    QJsonObject plan = target.saveToJson().object();
+    QJsonObject mission = plan.value("mission").toObject();
+    QJsonArray items;
+    for (const QJsonValue &value : mission.value("items").toArray())
+    {
+        QJsonObject item = value.toObject();
+        item.remove("AMSLAltAboveTerrain");
+        items.append(item);
+    }
+    mission.insert("items", items);
+    plan.insert("mission", mission);
+    plan.insert("isDirty", target.dirty());
+    plan.insert("currentPlanFile", target.currentPlanFile());
+    return QCryptographicHash::hash(QJsonDocument(plan).toJson(QJsonDocument::Compact), QCryptographicHash::Sha256);
+}
 }  // namespace
 
 MissionPlanningService::MissionPlanningService(QObject *parent) : QObject(parent)
@@ -346,6 +364,9 @@ QVariantMap MissionPlanningService::storeDraft(const QVariantMap &request, bool 
                   {"mission", normalized.toVariantMap()},
                   {"pendingRequirements", pending},
                   {"hasUnappliedRequirements", !pending.isEmpty()}};
+        clearApplication();
+        // Retain the old QObject tree until QML has switched its bindings to the new preview.
+        auto previous = std::move(preview_);
         preview_ = std::move(candidate);
         mission_document_ = persisted.object();
         emit draftChanged();
@@ -363,10 +384,127 @@ QVariantMap MissionPlanningService::cancelDraft(const QString &draftId, int expe
         return failure("revision", tr("草稿版本已变化，请读取当前草稿后重试。"), "version_conflict");
     }
     draft_.clear();
-    preview_.reset();
+    clearApplication();
+    auto previous = std::move(preview_);
     mission_document_ = {};
     validation_ = {{"ok", true}, {"errors", QVariantList{}}};
     emit draftChanged();
     emit validationChanged();
     return validation_;
+}
+
+QString MissionPlanningService::applicationError(PlanMasterController *target) const
+{
+    if (!target)
+    {
+        return tr("规划页已关闭，请重新打开规划页。");
+    }
+    if (target->property("flyView").toBool() || !target->missionController()->visualItems() ||
+        target->missionController()->visualItems()->count() < 1)
+    {
+        return tr("只能应用到已初始化的规划页。");
+    }
+    if (target->syncInProgress())
+    {
+        return tr("正在同步任务，请等待完成后再应用。");
+    }
+    Vehicle *vehicle = target->managerVehicle();
+    if (!vehicle || (!target->offline() && (!vehicle->px4Firmware() || !vehicle->multiRotor())))
+    {
+        return tr("本阶段只支持 PX4 多旋翼普通航线。");
+    }
+    if (draft_.value("hasUnappliedRequirements").toBool())
+    {
+        return tr("指定返航高度尚未应用。若决定使用当前飞控设置，请移除高度要求后重新生成草稿。");
+    }
+    return {};
+}
+
+void MissionPlanningService::clearApplication()
+{
+    application_target_.clear();
+    application_vehicle_.clear();
+    application_plan_signature_.clear();
+    application_id_.clear();
+    application_draft_id_.clear();
+    application_revision_ = 0;
+}
+
+QVariantMap MissionPlanningService::prepareApplication(PlanMasterController *target, const QString &draftId,
+                                                       int expectedRevision)
+{
+    if (!target)
+    {
+        return failure("plan", tr("规划页不可用。"), "plan_unavailable");
+    }
+    if (!matchesVersion(draftId, expectedRevision))
+    {
+        return failure("revision", tr("草稿版本已变化，请读取当前草稿后重试。"), "version_conflict");
+    }
+    const QString error = applicationError(target);
+    if (!error.isEmpty())
+    {
+        return failure("plan", error, "application_blocked");
+    }
+    application_target_ = target;
+    application_vehicle_ = target->managerVehicle();
+    application_plan_signature_ = planSignature(*target);
+    application_id_ = QUuid::createUuid().toString(QUuid::WithoutBraces);
+    application_draft_id_ = draftId;
+    application_revision_ = expectedRevision;
+    const bool has_existing_mission = target->missionController()->containsItems();
+    const QString description =
+        has_existing_mission ? tr("将用此草稿替换当前规划航线。当前未保存的航线编辑将被替换，请先保存需要保留的内容。")
+                             : tr("将把此草稿应用到当前规划页。");
+    return {{"ok", true},
+            {"applicationId", application_id_},
+            {"draftId", draftId},
+            {"revision", expectedRevision},
+            {"replacesMission", has_existing_mission},
+            {"hasUnsavedChanges", target->dirty()},
+            {"description", description + tr("围栏和集结点会保留；应用后请另存文件。")},
+            {"summaryText", draft_.value("summaryText")}};
+}
+
+QVariantMap MissionPlanningService::applyToPlan(const QString &applicationId)
+{
+    if (application_id_.isEmpty() || applicationId != application_id_ || !application_target_)
+    {
+        return failure("applicationId", tr("应用确认已失效，请重新核对草稿。"), "application_expired");
+    }
+    PlanMasterController *target = application_target_.data();
+    const QString draft_id = application_draft_id_;
+    const int revision = application_revision_;
+    if (!matchesVersion(draft_id, revision) || target->managerVehicle() != application_vehicle_ ||
+        planSignature(*target) != application_plan_signature_)
+    {
+        clearApplication();
+        return failure("plan", tr("草稿、连接或当前计划已变化，请重新核对后应用。"), "plan_conflict");
+    }
+    const QString error = applicationError(target);
+    clearApplication();
+    if (!error.isEmpty())
+    {
+        return failure("plan", error, "application_blocked");
+    }
+    QString load_error;
+    if (!target->applyMissionDraft(mission_document_, load_error))
+    {
+        return failure("plan", load_error, "application_failed");
+    }
+    QVariantMap result{{"ok", true},
+                       {"draftId", draft_id},
+                       {"revision", revision},
+                       {"contentHash", draft_.value("contentHash")},
+                       {"state", "applied_to_plan"}};
+    result.insert("draftCleared", cancelDraft(draft_id, revision).value("ok").toBool());
+    return result;
+}
+
+void MissionPlanningService::dismissApplication(const QString &applicationId)
+{
+    if (application_id_ == applicationId)
+    {
+        clearApplication();
+    }
 }

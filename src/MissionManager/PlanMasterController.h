@@ -21,6 +21,7 @@ Q_DECLARE_LOGGING_CATEGORY(PlanMasterControllerLog)
 class QmlObjectListModel;
 class MultiVehicleManager;
 class Vehicle;
+class MissionPlanningService;
 
 /// Master controller for mission, fence, rally
 class PlanMasterController : public QObject
@@ -135,6 +136,10 @@ private slots:
     void _updatePlanCreatorsList    (void);
 
 private:
+    friend class MissionPlanningService;
+    // Only the local draft service calls this after binding the user's confirmation to the current plan.
+    bool applyMissionDraft(const QJsonObject &mission, QString &error);
+
     void _commonInit                (void);
     void _showPlanFromManagerVehicle(void);
 

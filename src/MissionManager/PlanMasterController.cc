@@ -433,6 +433,28 @@ QJsonDocument PlanMasterController::saveToJson()
     return QJsonDocument(planJson);
 }
 
+bool PlanMasterController::applyMissionDraft(const QJsonObject &mission, QString &error)
+{
+    if (_flyView || syncInProgress())
+    {
+        error = tr("当前控制器不允许替换本地规划航线。");
+        return false;
+    }
+    if (!_missionController.load(mission, error))
+    {
+        return false;
+    }
+    // Keep fence/rally edits, but use Save As for the replacement mission to protect the source file.
+    if (!_currentPlanFile.isEmpty())
+    {
+        _currentPlanFile.clear();
+        emit currentPlanFileChanged();
+    }
+    _missionController.setDirty(true);
+    _missionController.setCurrentPlanViewSeqNum(0, true);
+    return true;
+}
+
 void
 PlanMasterController::saveToCurrent()
 {

@@ -100,6 +100,8 @@ qt_add_qml_module(QGroundControlControlsModule
         MAVLinkMessageButton.qml
         MissionCommandDialog.qml
         MissionItemIndexLabel.qml
+        MissionDraftPanel.qml
+        MissionDraftMapVisual.qml
         MvPanelPage.qml
         OfflineMapButton.qml
         ParameterDiffDialog.qml

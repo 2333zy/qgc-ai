@@ -26,6 +26,7 @@ class QPostEventList;
 class QMetaMethod;
 class QMetaObject;
 class FlightTaskService;
+class MissionPlanningService;
 
 #if defined(qApp)
 #undef qApp
@@ -93,6 +94,8 @@ public:
     void init();
     void shutdown();
     FlightTaskService *flightTaskService();
+    /** @return Application-owned service for isolated local mission drafts. */
+    MissionPlanningService *missionPlanningService();
 
     /// Although public, these methods are internal and should only be called by UnitTest code
     QQmlApplicationEngine *qmlAppEngine() const { return _qmlAppEngine; }
@@ -160,6 +163,7 @@ private:
     QElapsedTimer _msecsElapsedTime;
     bool _videoManagerInitialized = false;
     FlightTaskService *_flightTaskService = nullptr;
+    MissionPlanningService *mission_planning_service_ = nullptr;
 
     QList<QPair<QString /* title */, QString /* message */>> _delayedAppMessages;
 

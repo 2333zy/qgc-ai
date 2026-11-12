@@ -17,12 +17,14 @@
 #include <limits>
 
 #include "AppSettings.h"
+#include "MissionManager.h"
 #include "MissionPlanningService.h"
 #include "MissionSettingsItem.h"
 #include "PlanMasterController.h"
 #include "SettingsManager.h"
 #include "SimpleMissionItem.h"
 #include "SpeedSection.h"
+#include "Vehicle.h"
 
 namespace
 {
@@ -343,4 +345,170 @@ void MissionPlanningServiceTest::nativeDraftIsolation()
     QCOMPARE(settings->offlineEditingFirmwareClass()->rawValue(), firmware);
     QCOMPARE(settings->offlineEditingVehicleClass()->rawValue(), vehicle_class);
     QCOMPARE(settings->defaultMissionItemAltitude()->rawValue(), default_altitude);
+}
+
+void MissionPlanningServiceTest::applicationPreservesOtherPlanData()
+{
+    PlanMasterController editor;
+    editor.setFlyView(false);
+    editor.start();
+    editor.missionController()->insertSimpleMissionItem(QGeoCoordinate(31.2, 121.5), -1);
+    editor.geoFenceController()->addInclusionCircle(QGeoCoordinate(31.21, 121.49), QGeoCoordinate(31.19, 121.51));
+    editor.rallyPointController()->addPoint(QGeoCoordinate(31.2, 121.5, 10));
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    const QString original_path = directory.filePath(QStringLiteral("original.plan"));
+    editor.saveToFile(original_path);
+    QFile original_file(original_path);
+    QVERIFY(original_file.open(QIODevice::ReadOnly));
+    const QByteArray original_bytes = original_file.readAll();
+    original_file.close();
+    editor.missionController()->insertSimpleMissionItem(QGeoCoordinate(31.21, 121.51), -1);
+    QVERIFY(editor.dirty());
+    const QJsonObject original = editor.saveToJson().object();
+    MissionPlanningService service;
+    QVERIFY(service.createDraft(request()).value("ok").toBool());
+    const QVariantMap draft = service.draft();
+    const QJsonObject expected = service.missionDocument();
+    const QVariantMap proposal =
+        service.prepareApplication(&editor, draft.value("draftId").toString(), draft.value("revision").toInt());
+    QVERIFY(proposal.value("ok").toBool());
+    QVERIFY(proposal.value("replacesMission").toBool());
+    QVERIFY(proposal.value("hasUnsavedChanges").toBool());
+    QCOMPARE(editor.saveToJson().object(), original);
+    const QString token = proposal.value("applicationId").toString();
+    QVERIFY(!service.applyToPlan("unrelated-token").value("ok").toBool());
+    const QVariantMap result = service.applyToPlan(token);
+    QVERIFY(result.value("ok").toBool());
+    QVERIFY(result.value("draftCleared").toBool());
+    QCOMPARE(result.value("draftId"), draft.value("draftId"));
+    const QJsonObject applied = editor.saveToJson().object();
+    QCOMPARE(executionItems(applied.value("mission").toObject()), executionItems(expected));
+    QCOMPARE(applied.value("geoFence"), original.value("geoFence"));
+    QCOMPARE(applied.value("rallyPoints"), original.value("rallyPoints"));
+    QVERIFY(editor.currentPlanFile().isEmpty());
+    QVERIFY(editor.dirty());
+    QVERIFY(!service.hasDraft());
+    QVERIFY(original_file.open(QIODevice::ReadOnly));
+    QCOMPARE(original_file.readAll(), original_bytes);
+    QVERIFY(!service.applyToPlan(token).value("ok").toBool());
+    QmlObjectListModel *items = editor.missionController()->visualItems();
+    QVERIFY(items && items->count() > 2);
+    auto *waypoint = qobject_cast<SimpleMissionItem *>(items->get(2));
+    QVERIFY(waypoint);
+    waypoint->setCoordinate(QGeoCoordinate(47.3979, 8.5462));
+    const QJsonArray changed = editor.saveToJson().object().value("mission").toObject().value("items").toArray();
+    QVERIFY(changed.size() > 2);
+    const QJsonArray parameters = changed.at(2).toObject().value("params").toArray();
+    QCOMPARE(parameters.size(), 7);
+    QCOMPARE(parameters.at(4).toDouble(), 47.3979);
+    QCOMPARE(parameters.at(5).toDouble(), 8.5462);
+}
+
+void MissionPlanningServiceTest::applicationConflictsAndDismissal()
+{
+    MissionPlanningService service;
+    QVERIFY(service.createDraft(request()).value("ok").toBool());
+    PlanMasterController editor;
+    editor.setFlyView(false);
+    editor.start();
+    auto prepare = [&]()
+    {
+        const QVariantMap draft = service.draft();
+        return service.prepareApplication(&editor, draft.value("draftId").toString(), draft.value("revision").toInt());
+    };
+    const QVariantMap proposal = prepare();
+    QVERIFY(proposal.value("ok").toBool());
+    editor.missionController()->insertSimpleMissionItem(QGeoCoordinate(31.2, 121.5), -1);
+    const QJsonDocument changed_plan = editor.saveToJson();
+    QVERIFY(!service.applyToPlan(proposal.value("applicationId").toString()).value("ok").toBool());
+    QCOMPARE(editor.saveToJson(), changed_plan);
+    const QVariantMap second = prepare();
+    QVERIFY(second.value("ok").toBool());
+    service.dismissApplication(second.value("applicationId").toString());
+    QVERIFY(!service.applyToPlan(second.value("applicationId").toString()).value("ok").toBool());
+    QCOMPARE(editor.saveToJson(), changed_plan);
+    QVERIFY(service.hasDraft());
+    const QVariantMap third = prepare();
+    QVariantMap updated = request();
+    updated.insert("mission_speed_m_s", 3.0);
+    const QVariantMap draft = service.draft();
+    QVERIFY(service.replaceDraft(draft.value("draftId").toString(), draft.value("revision").toInt(), updated)
+                .value("ok")
+                .toBool());
+    QVERIFY(!service.applyToPlan(third.value("applicationId").toString()).value("ok").toBool());
+    QCOMPARE(editor.saveToJson(), changed_plan);
+    QString destroyed_token;
+    {
+        PlanMasterController temporary;
+        temporary.setFlyView(false);
+        temporary.start();
+        const QVariantMap latest = service.draft();
+        const QVariantMap last_proposal = service.prepareApplication(&temporary, latest.value("draftId").toString(),
+                                                                     latest.value("revision").toInt());
+        QVERIFY(last_proposal.value("ok").toBool());
+        destroyed_token = last_proposal.value("applicationId").toString();
+    }
+    QVERIFY(!service.applyToPlan(destroyed_token).value("ok").toBool());
+}
+
+void MissionPlanningServiceTest::applicationScopeAndPendingRequirements()
+{
+    MissionPlanningService service;
+    QVERIFY(service.createDraft(request()).value("ok").toBool());
+    const QVariantMap draft = service.draft();
+    const QString id = draft.value("draftId").toString();
+    const int revision = draft.value("revision").toInt();
+    QVERIFY(!service.prepareApplication(nullptr, id, revision).value("ok").toBool());
+    PlanMasterController uninitialized;
+    uninitialized.setFlyView(false);
+    QVERIFY(!service.prepareApplication(&uninitialized, id, revision).value("ok").toBool());
+    PlanMasterController fly_view;
+    fly_view.start();
+    QVERIFY(!service.prepareApplication(&fly_view, id, revision).value("ok").toBool());
+    PlanMasterController editor;
+    editor.setFlyView(false);
+    editor.start();
+    const QJsonDocument original = editor.saveToJson();
+    QVERIFY(!service.prepareApplication(&editor, id, revision + 1).value("ok").toBool());
+    QVariantMap input = request();
+    input.insert("requested_return_altitude_m", 50.0);
+    QVERIFY(service.replaceDraft(id, revision, input).value("ok").toBool());
+    QVERIFY(!service.prepareApplication(&editor, id, revision + 1).value("ok").toBool());
+    QCOMPARE(editor.saveToJson(), original);
+    QVERIFY(service.hasDraft());
+}
+
+void MissionPlanningServiceTest::localApplicationDoesNotCommandAircraft()
+{
+    _connectMockLink(MAV_AUTOPILOT_PX4);
+    QVERIFY(_vehicle && _mockLink);
+    // MockLink intentionally delays Home beyond initial connection completion.
+    QTRY_VERIFY_WITH_TIMEOUT(_vehicle->homePosition().isValid(), 15000);
+    _mockLink->clearReceivedMavCommandCounts();
+    MissionManager *manager = _vehicle->missionManager();
+    QVERIFY(manager);
+    QSignalSpy sent(manager, &MissionManager::sendComplete);
+    const qsizetype aircraft_items = manager->missionItems().size();
+    PlanMasterController editor;
+    editor.setFlyView(false);
+    editor.start();
+    MissionPlanningService service;
+    QVariantMap input = request();
+    input.insert("origin", "vehicle_home");
+    input.remove("origin_coordinate");
+    const QVariantMap created = service.createDraft(input);
+    QVERIFY2(created.value("ok").toBool(), qPrintable(QJsonDocument::fromVariant(created).toJson()));
+    const QVariantMap draft = service.draft();
+    const QVariantMap proposal =
+        service.prepareApplication(&editor, draft.value("draftId").toString(), draft.value("revision").toInt());
+    QVERIFY(proposal.value("ok").toBool());
+    QVERIFY(service.applyToPlan(proposal.value("applicationId").toString()).value("ok").toBool());
+    QTest::qWait(100);
+    QCOMPARE(sent.count(), 0);
+    QCOMPARE(manager->missionItems().size(), aircraft_items);
+    QCOMPARE(_mockLink->receivedMavCommandCount(MAV_CMD_COMPONENT_ARM_DISARM), 0);
+    QCOMPARE(_mockLink->receivedMavCommandCount(MAV_CMD_DO_SET_MODE), 0);
+    QCOMPARE(_mockLink->receivedMavCommandCount(MAV_CMD_NAV_TAKEOFF), 0);
+    QVERIFY(!_vehicle->armed());
 }

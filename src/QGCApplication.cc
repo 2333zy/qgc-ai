@@ -55,6 +55,7 @@
 #include "MAVLinkConsoleController.h"
 #include "MAVLinkProtocol.h"
 #include "MissionManager.h"
+#include "MissionPlanningService.h"
 #include "MultiVehicleManager.h"
 #include "ParameterManager.h"
 #include "PositionManager.h"
@@ -297,6 +298,8 @@ void QGCApplication::init()
     qmlRegisterType<AIDiagnosticController>("QGroundControl.Controllers", 1, 0, "AIDiagnosticController");
     qmlRegisterUncreatableType<PreflightCheckController>("QGroundControl.Controllers", 1, 0, "PreflightCheckController", "Owned by FlightTaskService");
     qmlRegisterUncreatableType<FlightTaskService>("QGroundControl.Controllers", 1, 0, "FlightTaskService", "Owned by the application");
+    qmlRegisterUncreatableType<MissionPlanningService>("QGroundControl.Controllers", 1, 0,
+                                                     "MissionPlanningService", "Owned by the application");
     qmlRegisterUncreatableType<FlightSessionService>("QGroundControl.Controllers", 1, 0, "FlightSessionService", "Owned by FlightTaskService");
     qmlRegisterUncreatableType<FlightLogAnalysisService>("QGroundControl.Controllers", 1, 0, "FlightLogAnalysisService", "Owned by FlightTaskService");
     qmlRegisterType<MAVLinkConsoleController>("QGroundControl.Controllers", 1, 0, "MAVLinkConsoleController");
@@ -762,6 +765,15 @@ FlightTaskService *QGCApplication::flightTaskService()
     return _flightTaskService;
 }
 
+MissionPlanningService *QGCApplication::missionPlanningService()
+{
+    if (!mission_planning_service_)
+    {
+        mission_planning_service_ = new MissionPlanningService(this);
+    }
+    return mission_planning_service_;
+}
+
 void QGCApplication::shutdown()
 {
     qCDebug(QGCApplicationLog) << "Exit";
@@ -774,6 +786,8 @@ void QGCApplication::shutdown()
 
     // This is bad, but currently qobject inheritances are incorrect and cause crashes on exit without
     delete _qmlAppEngine;
+    delete mission_planning_service_;
+    mission_planning_service_ = nullptr;
 }
 
 QString QGCApplication::numberToString(quint64 number)

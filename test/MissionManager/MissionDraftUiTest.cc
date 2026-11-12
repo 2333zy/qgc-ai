@@ -1,0 +1,380 @@
+/**
+ * @file MissionDraftUiTest.cc
+ * @brief Exercise the actual draft form and map in a displayed Qt Quick window.
+ * @author Codex
+ * @date 2026-11-12
+ * @ingroup MissionManagerTest
+ */
+#include "MissionDraftUiTest.h"
+
+#include <QtCore/QDir>
+#include <QtCore/QJsonArray>
+#include <QtCore/QJsonDocument>
+#include <QtCore/QScopeGuard>
+#include <QtCore/QScopedPointer>
+#include <QtGui/QImage>
+#include <QtQml/QQmlApplicationEngine>
+#include <QtQml/QQmlComponent>
+#include <QtQml/QQmlEngine>
+#include <QtQml/QQmlExpression>
+#include <QtQml/QQmlIncubationController>
+#include <QtQuick/QQuickItem>
+#include <QtQuick/QQuickWindow>
+#include <QtTest/QSignalSpy>
+#include <QtTest/QTest>
+
+#include "AppSettings.h"
+#include "MissionPlanningService.h"
+#include "PlanMasterController.h"
+#include "QGCApplication.h"
+#include "QGCCorePlugin.h"
+#include "SettingsManager.h"
+
+namespace
+{
+const QByteArray HOST_QML = R"(
+import QtQuick
+import QtLocation
+import QtPositioning
+import QGroundControl.Controls
+Item {
+    id: host
+    width: 1280
+    height: 900
+    property var planningService
+    property var targetPlan
+    Map {
+        id: previewMap
+        objectName: "draftTestMap"
+        width: parent.width - 420
+        height: parent.height
+        // Test real map items without depending on asynchronous network tile downloads.
+        plugin: Plugin { name: "itemsoverlay" }
+        center: QtPositioning.coordinate(47.3978, 8.5461)
+        zoomLevel: 17
+    }
+    MissionDraftMapVisual {
+        objectName: "draftTestMapVisual"
+        map: previewMap
+        missionController: host.planningService ? host.planningService.previewController : null
+        waypointNames: ["A", "B", "C"]
+    }
+    MissionDraftPanel {
+        objectName: "draftTestPanel"
+        anchors.right: parent.right
+        width: 420
+        height: parent.height
+        service: host.planningService
+        planController: host.targetPlan
+    }
+}
+)";
+
+QVariantMap uiRequest()
+{
+    return {{"coordinate_frame", "WGS84"},
+            {"altitude_reference", "relative_home"},
+            {"origin", "explicit"},
+            {"origin_coordinate",
+             QVariantMap{{"latitude", 47.397742}, {"longitude", 8.545594}, {"altitude_amsl_m", 488.0}}},
+            {"takeoff_altitude_m", 30.0},
+            {"default_altitude_m", 30.0},
+            {"mission_speed_m_s", 5.0},
+            {"waypoints", QVariantList{QVariantMap{{"name", "A"}, {"latitude", 47.3978}, {"longitude", 8.5461}},
+                                       QVariantMap{{"name", "B"}, {"latitude", 47.3980}, {"longitude", 8.5465}},
+                                       QVariantMap{{"name", "C"}, {"latitude", 47.3976}, {"longitude", 8.5468}}}},
+            {"end_action", "return_to_launch"}};
+}
+
+QQuickItem *findVisualItem(QQuickItem *root, const QString &name)
+{
+    if (!root)
+    {
+        return nullptr;
+    }
+    if (root->objectName() == name)
+    {
+        return root;
+    }
+    for (QQuickItem *child : root->childItems())
+    {
+        if (QQuickItem *found = findVisualItem(child, name))
+        {
+            return found;
+        }
+    }
+    return nullptr;
+}
+
+bool editText(QObject &host, const QString &name, const QString &text)
+{
+    QObject *field = host.findChild<QObject *>(name);
+    if (!field)
+    {
+        // Repeater delegates belong to the visual tree and need not be QObject descendants.
+        field = findVisualItem(qobject_cast<QQuickItem *>(&host), name);
+    }
+    return field && field->setProperty("text", text) && QMetaObject::invokeMethod(field, "textEdited");
+}
+
+int mapItemCount(QQmlEngine &engine, QObject &overlay, const QString &objectName)
+{
+    const QString expression =
+        QStringLiteral("map.mapItems.filter(item => item.objectName === '%1').length").arg(objectName);
+    QQmlExpression query(engine.rootContext(), &overlay, expression);
+    const QVariant value = query.evaluate();
+    return query.hasError() ? -1 : value.toInt();
+}
+
+void verifyDraftWarnings(const QSignalSpy &warnings)
+{
+    for (const QList<QVariant> &notification : warnings)
+    {
+        if (notification.isEmpty())
+        {
+            continue;
+        }
+        for (const QQmlError &error : notification.first().value<QList<QQmlError>>())
+        {
+            const QString file = error.url().fileName();
+            QVERIFY2(!file.startsWith(QStringLiteral("MissionDraft")) && file != QStringLiteral("PlanView.qml") &&
+                         file != QStringLiteral("QGCFlickable.qml"),
+                     qPrintable(error.toString()));
+        }
+    }
+}
+}  // namespace
+
+void MissionDraftUiTest::inputPreviewAndCancel()
+{
+    MissionPlanningService service;
+    PlanMasterController editor;
+    editor.setFlyView(false);
+    editor.start();
+    editor.missionController()->insertSimpleMissionItem(QGeoCoordinate(31.2, 121.5), -1);
+    const QJsonDocument original = editor.saveToJson();
+    QQmlEngine engine;
+    engine.addImportPath(QStringLiteral("qrc:/qml"));
+    QSignalSpy warnings(&engine, &QQmlEngine::warnings);
+    QQmlComponent component(&engine);
+    component.setData(HOST_QML, QUrl(QStringLiteral("qrc:/test/MissionDraftHost.qml")));
+    QVERIFY2(component.isReady(), qPrintable(component.errorString()));
+    QScopedPointer<QObject> host(component.createWithInitialProperties(
+        {{"planningService", QVariant::fromValue(&service)}, {"targetPlan", QVariant::fromValue(&editor)}}));
+    QVERIFY2(host, qPrintable(component.errorString()));
+    auto *visual = qobject_cast<QQuickItem *>(host.data());
+    QVERIFY(visual);
+    QQuickWindow window;
+    visual->setParentItem(window.contentItem());
+    window.resize(1280, 900);
+    window.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&window));
+    QObject *panel = host->findChild<QObject *>(QStringLiteral("draftTestPanel"));
+    QVERIFY(panel);
+    QVERIFY(editText(*host, "draftOriginLatitude", "47.397742"));
+    QVERIFY(editText(*host, "draftOriginLongitude", "8.545594"));
+    QVERIFY(editText(*host, "draftOriginAltitude", "488"));
+    QVERIFY(editText(*host, "draftWaypointName-0", "A"));
+    QVERIFY(editText(*host, "draftWaypointLatitude-0", "47.3978"));
+    QVERIFY(editText(*host, "draftWaypointLongitude-0", "8.5461"));
+    QVERIFY(QMetaObject::invokeMethod(panel, "addPoint"));
+    QTRY_VERIFY(findVisualItem(visual, QStringLiteral("draftWaypointName-1")));
+    QVERIFY(editText(*host, "draftWaypointName-1", "B"));
+    QVERIFY(editText(*host, "draftWaypointLatitude-1", "47.3980"));
+    QVERIFY(editText(*host, "draftWaypointLongitude-1", "8.5465"));
+    QSignalSpy previews(panel, SIGNAL(previewRequested()));
+    QVERIFY(QMetaObject::invokeMethod(panel, "generateDraft"));
+    QVERIFY(service.hasDraft());
+    QCOMPARE(previews.count(), 1);
+    const QString id = service.draft().value("draftId").toString();
+    QCOMPARE(editor.saveToJson(), original);
+    QObject *apply = host->findChild<QObject *>(QStringLiteral("applyMissionDraftButton"));
+    QVERIFY(apply && apply->property("enabled").toBool());
+    QVERIFY(editText(*host, "draftMissionSpeed", "3"));
+    QVERIFY(!apply->property("enabled").toBool());
+    QVERIFY(QMetaObject::invokeMethod(panel, "generateDraft"));
+    QCOMPARE(service.draft().value("draftId").toString(), id);
+    QCOMPARE(service.draft().value("revision").toInt(), 2);
+    const QVariantMap valid_draft = service.draft();
+    QVERIFY(editText(*host, "draftWaypointLatitude-1", "181"));
+    QVERIFY(QMetaObject::invokeMethod(panel, "generateDraft"));
+    QCOMPARE(service.draft(), valid_draft);
+    QVERIFY(!apply->property("enabled").toBool());
+    QCOMPARE(editor.saveToJson(), original);
+    QVERIFY(QMetaObject::invokeMethod(panel, "discardDraft"));
+    QVERIFY(!service.hasDraft());
+    QCOMPARE(editor.saveToJson(), original);
+    verifyDraftWarnings(warnings);
+}
+
+void MissionDraftUiTest::pendingRequirementsAndApplySignal()
+{
+    MissionPlanningService service;
+    QVariantMap input = uiRequest();
+    input.insert("requested_return_altitude_m", 50.0);
+    QVERIFY(service.createDraft(input).value("ok").toBool());
+    PlanMasterController editor;
+    editor.setFlyView(false);
+    editor.start();
+    QQmlEngine engine;
+    engine.addImportPath(QStringLiteral("qrc:/qml"));
+    QQmlComponent component(&engine);
+    component.setData(HOST_QML, QUrl(QStringLiteral("qrc:/test/MissionDraftHost.qml")));
+    QVERIFY2(component.isReady(), qPrintable(component.errorString()));
+    QScopedPointer<QObject> host(component.createWithInitialProperties(
+        {{"planningService", QVariant::fromValue(&service)}, {"targetPlan", QVariant::fromValue(&editor)}}));
+    QVERIFY2(host, qPrintable(component.errorString()));
+    QObject *panel = host->findChild<QObject *>(QStringLiteral("draftTestPanel"));
+    QObject *apply = host->findChild<QObject *>(QStringLiteral("applyMissionDraftButton"));
+    QVERIFY(panel && apply);
+    QVERIFY(!apply->property("enabled").toBool());
+    QVERIFY(editText(*host, "draftReturnAltitude", ""));
+    QVERIFY(QMetaObject::invokeMethod(panel, "generateDraft"));
+    QVERIFY(apply->property("enabled").toBool());
+    QSignalSpy requests(panel, SIGNAL(applyRequested(QString, int)));
+    QVERIFY(QMetaObject::invokeMethod(apply, "clicked"));
+    QCOMPARE(requests.count(), 1);
+    const QList<QVariant> arguments = requests.first();
+    QCOMPARE(arguments.size(), 2);
+    QCOMPARE(arguments.at(0).toString(), service.draft().value("draftId").toString());
+    QCOMPARE(arguments.at(1).toInt(), service.draft().value("revision").toInt());
+    QVERIFY(!editor.containsItems());
+}
+
+void MissionDraftUiTest::mapMatchesNativeDraft()
+{
+    MissionPlanningService service;
+    QVERIFY(service.createDraft(uiRequest()).value("ok").toBool());
+    PlanMasterController editor;
+    editor.setFlyView(false);
+    editor.start();
+    QQmlEngine engine;
+    engine.addImportPath(QStringLiteral("qrc:/qml"));
+    QSignalSpy warnings(&engine, &QQmlEngine::warnings);
+    QQmlComponent component(&engine);
+    component.setData(HOST_QML, QUrl(QStringLiteral("qrc:/test/MissionDraftHost.qml")));
+    QVERIFY2(component.isReady(), qPrintable(component.errorString()));
+    QScopedPointer<QObject> host(component.createWithInitialProperties(
+        {{"planningService", QVariant::fromValue(&service)}, {"targetPlan", QVariant::fromValue(&editor)}}));
+    QVERIFY2(host, qPrintable(component.errorString()));
+    auto *visual = qobject_cast<QQuickItem *>(host.data());
+    QVERIFY(visual);
+    QQuickWindow window;
+    visual->setParentItem(window.contentItem());
+    window.resize(1280, 900);
+    window.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&window));
+    QObject *map = host->findChild<QObject *>(QStringLiteral("draftTestMap"));
+    QObject *overlay = host->findChild<QObject *>(QStringLiteral("draftTestMapVisual"));
+    QVERIFY(map && overlay);
+    QTRY_VERIFY(map->property("mapReady").toBool());
+    QTRY_COMPARE(overlay->property("draftPoints").toList().size(), 4);
+    QTRY_VERIFY(service.previewController()->simpleFlightPathSegments()->count() >= 3);
+    QTRY_COMPARE(mapItemCount(engine, *overlay, "missionDraftMarker"), 4);
+    QTRY_VERIFY(mapItemCount(engine, *overlay, "missionDraftSegment") >= 3);
+    QTest::qWait(200);
+    const QVariantList points = overlay->property("draftPoints").toList();
+    QCOMPARE(points.size(), 4);
+    QVERIFY(points.last().toMap().value("label").toString().contains("C"));
+    const QString output = qEnvironmentVariable("QGC_UNITTEST_OUTPUT");
+    if (!output.isEmpty())
+    {
+        QVERIFY(window.grabWindow().save(QDir(output).filePath(QStringLiteral("m2-draft-map.png"))));
+    }
+    const QVariantMap draft = service.draft();
+    QVERIFY(
+        service.cancelDraft(draft.value("draftId").toString(), draft.value("revision").toInt()).value("ok").toBool());
+    QTRY_COMPARE(mapItemCount(engine, *overlay, "missionDraftMarker"), 0);
+    QTRY_COMPARE(mapItemCount(engine, *overlay, "missionDraftSegment"), 0);
+    verifyDraftWarnings(warnings);
+}
+
+void MissionDraftUiTest::mainWindowApplication()
+{
+    Fact *prompts = SettingsManager::instance()->appSettings()->firstRunPromptIdsShown();
+    const QVariant previous_prompts = prompts->rawValue();
+    const auto restore_prompts = qScopeGuard([&]() { prompts->setRawValue(previous_prompts); });
+    prompts->setRawValue(QStringLiteral("1,2"));
+    MissionPlanningService *service = qgcApp()->missionPlanningService();
+    QVERIFY(service);
+    QVERIFY(service->createDraft(uiRequest()).value("ok").toBool());
+    const auto discard_draft = qScopeGuard(
+        [&]()
+        {
+            if (service->hasDraft())
+            {
+                const QVariantMap draft = service->draft();
+                const QVariantMap result =
+                    service->cancelDraft(draft.value("draftId").toString(), draft.value("revision").toInt());
+                QVERIFY(result.value("ok").toBool());
+            }
+        });
+    QGCCorePlugin *core = QGCCorePlugin::instance();
+    QScopedPointer<QQmlApplicationEngine> engine(core->createQmlApplicationEngine(nullptr));
+    QSignalSpy warnings(engine.data(), &QQmlEngine::warnings);
+    core->createRootWindow(engine.data());
+    QCOMPARE(engine->rootObjects().size(), 1);
+    auto *window = qobject_cast<QQuickWindow *>(engine->rootObjects().first());
+    QVERIFY(window);
+    window->resize(1440, 900);
+    QVERIFY(QTest::qWaitForWindowExposed(window));
+    QVERIFY(QMetaObject::invokeMethod(window, "showPlanView"));
+    auto *open = window->findChild<QQuickItem *>(QStringLiteral("openMissionDraftButton"));
+    auto *panel = window->findChild<QQuickItem *>(QStringLiteral("missionDraftPanel"));
+    QVERIFY(open && panel);
+    QVERIFY(open->isVisible());
+    QVERIFY(QMetaObject::invokeMethod(open, "clicked"));
+    QTRY_VERIFY(panel->isVisible());
+    QVERIFY(QMetaObject::invokeMethod(panel, "generateDraft"));
+    QTest::qWait(500);
+    PlanMasterController *target = panel->property("planController").value<PlanMasterController *>();
+    QVERIFY(target);
+    const QJsonObject generated = service->missionDocument();
+    auto *apply = panel->findChild<QQuickItem *>(QStringLiteral("applyMissionDraftButton"));
+    QVERIFY(apply && apply->property("enabled").toBool());
+    QObject *overlay = window->findChild<QObject *>(QStringLiteral("missionDraftMapVisual"));
+    QVERIFY(overlay);
+    QTRY_COMPARE(mapItemCount(*engine, *overlay, "missionDraftMarker"), 4);
+    QObject *scroll = panel->findChild<QObject *>(QStringLiteral("missionDraftInputScroll"));
+    QVERIFY(scroll);
+    QVERIFY(scroll->setProperty("contentY",
+                                scroll->property("contentHeight").toDouble() - scroll->property("height").toDouble()));
+    const QPoint click_position = apply->mapToScene(QPointF(apply->width() / 2, apply->height() / 2)).toPoint();
+    QVERIFY(window->contentItem()->contains(click_position));
+    QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, click_position);
+    QTRY_VERIFY(window->findChild<QObject *>(QStringLiteral("missionDraftApplicationDialog")));
+    QObject *dialog = window->findChild<QObject *>(QStringLiteral("missionDraftApplicationDialog"));
+    QTRY_VERIFY(dialog->property("opened").toBool());
+    const QString output = qEnvironmentVariable("QGC_UNITTEST_OUTPUT");
+    if (!output.isEmpty())
+    {
+        QVERIFY(window->grabWindow().save(QDir(output).filePath(QStringLiteral("m2-application-confirmation.png"))));
+    }
+    QVERIFY(QMetaObject::invokeMethod(dialog, "_accept"));
+    QTRY_VERIFY(!service->hasDraft());
+    QTRY_COMPARE(mapItemCount(*engine, *overlay, "missionDraftMarker"), 0);
+    QTRY_COMPARE(mapItemCount(*engine, *overlay, "missionDraftSegment"), 0);
+    QVERIFY(target->dirty());
+    QVERIFY(!panel->isVisible());
+    QJsonObject applied;
+    target->missionController()->save(applied);
+    QCOMPARE(applied.value("plannedHomePosition"), generated.value("plannedHomePosition"));
+    QCOMPARE(applied.value("items").toArray().size(), generated.value("items").toArray().size());
+    QQmlIncubationController *incubation = engine->incubationController();
+    QVERIFY(incubation);
+    QTRY_COMPARE_WITH_TIMEOUT(incubation->incubatingObjectCount(), 0, 15000);
+    // Native coordinate markers must finish loading before checking the result or taking a screenshot.
+    QQmlExpression native_markers(
+        engine->rootContext(), overlay,
+        QStringLiteral(
+            "map.mapItems.filter(item => item.missionItem !== undefined && item.missionItem && "
+            "item.visible && item.missionItem.isSimpleItem && item.missionItem.specifiesCoordinate).length"));
+    QTRY_COMPARE_WITH_TIMEOUT(native_markers.evaluate().toInt(), 4, 15000);
+    QVERIFY2(!native_markers.hasError(), qPrintable(native_markers.error().toString()));
+    QTest::qWait(100);
+    if (!output.isEmpty())
+    {
+        QVERIFY(window->grabWindow().save(QDir(output).filePath(QStringLiteral("m2-applied-plan.png"))));
+    }
+    verifyDraftWarnings(warnings);
+}
