@@ -22,13 +22,128 @@
 #include "AIDiagnosticController.h"
 #include "AppSettings.h"
 #include "FlightTaskService.h"
+#include "MissionPlanningService.h"
+#include "PlanMasterController.h"
 #include "PreflightTestHelpers.h"
 #include "QGCApplication.h"
 #include "QGCPalette.h"
 #include "SettingsManager.h"
+#include "SimpleMissionItem.h"
 #include "VehicleLinkManager.h"
 
 using namespace PreflightTestHelpers;
+
+namespace
+{
+QVariantMap flightDraft()
+{
+    return {{"coordinate_frame", "WGS84"},
+            {"altitude_reference", "relative_home"},
+            {"origin", "explicit"},
+            {"origin_coordinate",
+             QVariantMap{{"latitude", 47.397742}, {"longitude", 8.545594}, {"altitude_amsl_m", 488.0}}},
+            {"takeoff_altitude_m", 30.0},
+            {"default_altitude_m", 30.0},
+            {"mission_speed_m_s", 3.0},
+            {"waypoints", QVariantList{QVariantMap{{"name", "A"}, {"latitude", 47.398}, {"longitude", 8.546}}}},
+            {"end_action", "return_to_launch"}};
+}
+
+bool uploadFlightDraft(MissionPlanningService &planning, PlanMasterController &editor)
+{
+    if (!planning.createDraft(flightDraft()).value("ok").toBool())
+    {
+        return false;
+    }
+    const QVariantMap draft = planning.draft();
+    const QVariantMap proposal =
+        planning.prepareUpload(&editor, draft.value("draftId").toString(), draft.value("revision").toInt());
+    return proposal.value("ok").toBool() &&
+           planning.applyAndUpload(proposal.value("applicationId").toString()).value("ok").toBool();
+}
+
+bool reportMissionStart(Vehicle *vehicle, MockLink *link)
+{
+    if (!vehicle || !link)
+    {
+        return false;
+    }
+    // MockLink stores missions but does not stream MISSION_CURRENT as PX4 does.
+    mavlink_message_t message{};
+    mavlink_mission_current_t current{};
+    current.seq = 0;
+    mavlink_msg_mission_current_encode(vehicle->id(), MAV_COMP_ID_AUTOPILOT1, &message, &current);
+    return receiveTelemetry(vehicle, link, message);
+}
+}  // namespace
+
+void FlightTaskServiceTest::verifiedDraftSessionBinding()
+{
+    _connectMockLink();
+    FlightTaskService service;
+    QVERIFY(_prepareReady(service));
+    PlanMasterController editor;
+    editor.setFlyView(false);
+    editor.start();
+    MissionPlanningService *planning = qgcApp()->missionPlanningService();
+    QVERIFY(planning);
+    QVERIFY(uploadFlightDraft(*planning, editor));
+    QVERIFY(!service.canConfirmMission());
+    const QVariantMap blocked = service.prepareMissionExecution(_vehicle);
+    QCOMPARE(blocked.value("state").toString(), QStringLiteral("blocked"));
+    service.confirmMissionExecution(blocked.value("requestId").toString());
+    QCOMPARE(_mockLink->receivedMavCommandCount(MAV_CMD_COMPONENT_ARM_DISARM), 0);
+    QTRY_COMPARE_WITH_TIMEOUT(planning->uploadState().value("state").toString(), QString("verified"), 15000);
+    QVERIFY(reportMissionStart(_vehicle, _mockLink));
+    QTRY_COMPARE_WITH_TIMEOUT(_vehicle->missionManager()->currentIndex(), 0, 5000);
+    const QVariantMap proposal = service.prepareMissionExecution(_vehicle, true);
+    QCOMPARE(proposal.value("state").toString(), QString("reviewing"));
+    QCOMPARE(proposal.value("missionUpload").toMap().value("uploadId"), planning->uploadState().value("uploadId"));
+    QCOMPARE(QJsonDocument::fromVariant(proposal.value("mission").toMap().value("items")).toJson(),
+             QJsonDocument::fromVariant(planning->uploadState().value("mission").toMap().value("items")).toJson());
+    const QString id = proposal.value("requestId").toString();
+    QCOMPARE(service.completeMissionExplanation(id).value("state").toString(), QString("awaiting_confirmation"));
+    QCOMPARE(_mockLink->receivedMavCommandCount(MAV_CMD_COMPONENT_ARM_DISARM), 0);
+    service.confirmMissionExecution(id);
+    QTRY_COMPARE_WITH_TIMEOUT(service.missionExecution().value("state").toString(), QString("waiting_takeoff"), 5000);
+    QCOMPARE(_mockLink->receivedMavCommandCount(MAV_CMD_COMPONENT_ARM_DISARM), 1);
+    const QVariantMap session = service.sessions()->currentSession();
+    QVERIFY(!session.value("flightId").toString().isEmpty());
+    QCOMPARE(session.value("missionUpload").toMap().value("draftId"), planning->uploadState().value("draftId"));
+    QCOMPARE(session.value("missionUpload").toMap().value("revision"), planning->uploadState().value("revision"));
+    QCOMPARE(QJsonDocument::fromVariant(session.value("mission")).toJson(),
+             QJsonDocument::fromVariant(proposal.value("mission")).toJson());
+    QVERIFY(session.value("missionUpload").toMap().value("readbackComplete").toBool());
+    QVERIFY(session.value("missionUpload").toMap().value("verified").toBool());
+}
+
+void FlightTaskServiceTest::editedDraftInvalidatesTakeoff()
+{
+    _connectMockLink();
+    FlightTaskService service;
+    QVERIFY(_prepareReady(service));
+    PlanMasterController editor;
+    editor.setFlyView(false);
+    editor.start();
+    MissionPlanningService *planning = qgcApp()->missionPlanningService();
+    QVERIFY(planning);
+    QVERIFY(uploadFlightDraft(*planning, editor));
+    QTRY_COMPARE_WITH_TIMEOUT(planning->uploadState().value("state").toString(), QString("verified"), 15000);
+    QVERIFY(reportMissionStart(_vehicle, _mockLink));
+    QTRY_COMPARE_WITH_TIMEOUT(_vehicle->missionManager()->currentIndex(), 0, 5000);
+    const QVariantMap proposal = service.prepareMissionExecution(_vehicle);
+    QCOMPARE(proposal.value("state").toString(), QString("awaiting_confirmation"));
+    auto *items = editor.missionController()->visualItems();
+    QVERIFY(items && items->count() > 2);
+    auto *waypoint = qobject_cast<SimpleMissionItem *>(items->get(2));
+    QVERIFY(waypoint);
+    waypoint->altitude()->setRawValue(35);
+    // Immediate click, before the background binding timer, must still perform the live comparison.
+    service.confirmMissionExecution(proposal.value("requestId").toString());
+    QCOMPARE(service.missionExecution().value("state").toString(), QString("invalidated"));
+    QCOMPARE(_mockLink->receivedMavCommandCount(MAV_CMD_COMPONENT_ARM_DISARM), 0);
+    QCOMPARE(_mockLink->receivedMavCommandCount(MAV_CMD_DO_SET_MODE), 0);
+}
 
 bool FlightTaskServiceTest::_prepareReady(FlightTaskService &service, bool withSpeedSetting)
 {

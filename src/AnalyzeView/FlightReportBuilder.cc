@@ -1,3 +1,10 @@
+/**
+ * @file FlightReportBuilder.cc
+ * @brief Build flight reports with observation limits and verified mission provenance.
+ * @author Original contributors: see Git history; Codex (M4 provenance)
+ * @date 2026-11-12 (M4 provenance)
+ * @ingroup AnalyzeView
+ */
 #include "FlightReportBuilder.h"
 
 #include <QtCore/QJsonArray>
@@ -299,21 +306,42 @@ QJsonObject FlightReportBuilder::build(const QJsonObject &record)
         {"storedSampleCount", samples.size()}, {"sources", coverage}, {"missingGroups", QJsonArray::fromStringList(missingGroups)},
         {"availabilitySemantics", tr("Initial receipt waits are allowed only within each source's freshness budget and before confirmed takeoff. Later gaps, invalid data and missing sources remain partial.")},
         {"coverageSemantics", tr("Coverage is the portion of observation time with numerically valid received fields inside the stated freshness budget. It does not establish GPS quality or aircraft health.")}};
-    return {{"schemaVersion", 1}, {"format", "qgc-flight-report"}, {"analysisVersion", "s3-basic-2"}, {"revision", 1},
-        {"source", "qgc_telemetry"}, {"flightId", flightId}, {"vehicleIdentity", identity},
-        {"requestId", session.value("requestId")}, {"checkId", session.value("checkId")},
-        {"routeContentHash", session.value("routeContentHash")}, {"profile", session.value("profile")},
-        {"outcome", outcome}, {"takeoffConfirmed", session.value("takeoffConfirmed").toBool()},
-        {"landingConfirmed", landed}, {"missionCompletion", completed ? "confirmed" : "unknown"},
-        {"startupState", session.value("startupState")}, {"startupStatusText", session.value("startupStatusText")},
-        {"status", landed || outcome == "not_flown" ? "ended" : "partial"}, {"conclusionText", conclusion},
-        {"timeRange", QJsonObject{{"createdAtUtc", session.value("createdAtUtc")},
-            {"takeoffConfirmedAtUtc", session.value("takeoffConfirmedAtUtc")}, {"landedObservedAtUtc", session.value("landedObservedAtUtc")},
-            {"observationEndedAtUtc", session.value("observationEndedAtUtc")}, {"endOffsetMs", endMs}}},
-        {"metrics", QJsonObject{{"observationDuration", duration(frozenSession, "observationDurationMs")},
-            {"flightDuration", duration(frozenSession, "flightDurationMs")}, {"observedFlightSpan", duration(frozenSession, "observedFlightSpanMs")}}},
-        {"batteries", batteryResults}, {"events", timeline}, {"flightControllerMessages", messages},
-        {"flightControllerMessageCount", messageCount}, {"warningMessageChunkCount", warningChunkCount},
-        {"messagesTruncated", messageCount > messages.size()}, {"dataQuality", quality},
-        {"scopeText", tr("This basic report summarizes received telemetry and flight-controller messages. Route deviation, attitude tracking and anomaly rules have not been evaluated; no messages does not mean no faults.")}};
+    return {{"schemaVersion", 1},
+            {"format", "qgc-flight-report"},
+            {"analysisVersion", "s3-basic-2"},
+            {"revision", 1},
+            {"source", "qgc_telemetry"},
+            {"flightId", flightId},
+            {"vehicleIdentity", identity},
+            {"requestId", session.value("requestId")},
+            {"checkId", session.value("checkId")},
+            {"missionUpload", session.value("missionUpload")},
+            {"routeContentHash", session.value("routeContentHash")},
+            {"profile", session.value("profile")},
+            {"outcome", outcome},
+            {"takeoffConfirmed", session.value("takeoffConfirmed").toBool()},
+            {"landingConfirmed", landed},
+            {"missionCompletion", completed ? "confirmed" : "unknown"},
+            {"startupState", session.value("startupState")},
+            {"startupStatusText", session.value("startupStatusText")},
+            {"status", landed || outcome == "not_flown" ? "ended" : "partial"},
+            {"conclusionText", conclusion},
+            {"timeRange", QJsonObject{{"createdAtUtc", session.value("createdAtUtc")},
+                                      {"takeoffConfirmedAtUtc", session.value("takeoffConfirmedAtUtc")},
+                                      {"landedObservedAtUtc", session.value("landedObservedAtUtc")},
+                                      {"observationEndedAtUtc", session.value("observationEndedAtUtc")},
+                                      {"endOffsetMs", endMs}}},
+            {"metrics", QJsonObject{{"observationDuration", duration(frozenSession, "observationDurationMs")},
+                                    {"flightDuration", duration(frozenSession, "flightDurationMs")},
+                                    {"observedFlightSpan", duration(frozenSession, "observedFlightSpanMs")}}},
+            {"batteries", batteryResults},
+            {"events", timeline},
+            {"flightControllerMessages", messages},
+            {"flightControllerMessageCount", messageCount},
+            {"warningMessageChunkCount", warningChunkCount},
+            {"messagesTruncated", messageCount > messages.size()},
+            {"dataQuality", quality},
+            {"scopeText",
+             tr("This basic report summarizes received telemetry and flight-controller messages. Route deviation, "
+                "attitude tracking and anomaly rules have not been evaluated; no messages does not mean no faults.")}};
 }

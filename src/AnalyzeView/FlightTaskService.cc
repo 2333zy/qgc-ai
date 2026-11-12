@@ -7,28 +7,29 @@
  */
 #include "FlightTaskService.h"
 
+#include <QtCore/QCryptographicHash>
+#include <QtCore/QDateTime>
+#include <QtCore/QJsonArray>
+#include <QtCore/QJsonDocument>
+#include <QtCore/QUuid>
+#include <cmath>
+#include <utility>
+
 #include "AIDiagnosticContextBuilder.h"
 #include "AppSettings.h"
 #include "FirmwarePlugin.h"
 #include "HealthAndArmingCheckReport.h"
 #include "MissionManager.h"
 #include "MissionPlanSummary.h"
+#include "MissionPlanningService.h"
 #include "MultiVehicleManager.h"
 #include "ParameterManager.h"
+#include "QGCApplication.h"
 #include "QGCCorePlugin.h"
 #include "QGCOptions.h"
 #include "SettingsManager.h"
 #include "Vehicle.h"
 #include "VehicleLinkManager.h"
-
-#include <QtCore/QDateTime>
-#include <QtCore/QCryptographicHash>
-#include <QtCore/QJsonArray>
-#include <QtCore/QJsonDocument>
-#include <QtCore/QUuid>
-
-#include <cmath>
-#include <utility>
 
 namespace {
 
@@ -52,6 +53,8 @@ FlightTaskService::FlightTaskService(QObject *parent)
     connect(MultiVehicleManager::instance(), &MultiVehicleManager::activeVehicleChanged,
             this, &FlightTaskService::_activeVehicleChanged);
     _activeVehicleChanged(MultiVehicleManager::instance()->activeVehicle());
+    connect(qgcApp()->missionPlanningService(), &MissionPlanningService::uploadStateChanged, this,
+            &FlightTaskService::_notifyReadiness);
 }
 
 void FlightTaskService::_activeVehicleChanged(Vehicle *vehicle)
@@ -69,6 +72,8 @@ void FlightTaskService::_activeVehicleChanged(Vehicle *vehicle)
                                       this, &FlightTaskService::_notifyReadiness));
     _vehicleConnections.append(connect(vehicle->missionManager(), &MissionManager::newMissionItemsAvailable,
                                       this, &FlightTaskService::_notifyReadiness));
+    _vehicleConnections.append(connect(vehicle->missionManager(), &MissionManager::currentIndexChanged, this,
+                                       &FlightTaskService::_notifyReadiness));
     _vehicleConnections.append(connect(vehicle->missionManager(), &MissionManager::inProgressChanged, this, [this](bool inProgress) {
         if (inProgress) _interruptMissionStart(tr("Mission synchronization interrupted mission start."));
         _notifyReadiness();
@@ -176,20 +181,24 @@ QVariantMap FlightTaskService::missionReadiness() const
             reasons.append(tr("Upload a mission and wait for synchronization with the aircraft to finish."));
         }
         reasons.append(_nativePermissionProblems());
+        reasons.append(qgcApp()->missionPlanningService()->uploads()->executionProblems(_activeVehicle));
     }
     const bool ready = reasons.isEmpty();
-    return {
-        {QStringLiteral("state"), ready ? QStringLiteral("ready") : QStringLiteral("blocked")},
-        {QStringLiteral("statusText"), ready ? tr("The flight controller permits mission start. Review and confirm the route.")
-                                            : tr("Mission start is unavailable. Check the flight-controller status and uploaded route.")},
-        {QStringLiteral("canConfirm"), ready}, {QStringLiteral("reasons"), reasons},
-        {QStringLiteral("source"), QStringLiteral("flight_controller")},
-        {QStringLiteral("healthAndArmingCheckReport"), snapshot.value(QStringLiteral("healthAndArmingCheckReport")).toObject().toVariantMap()},
-        {QStringLiteral("vehicleId"), _activeVehicle ? QVariant(_activeVehicle->id()) : QVariant()},
-        {QStringLiteral("vehicleSessionId"), _vehicleSessionId},
-        {QStringLiteral("missionSignature"), missionSignature(snapshot)},
-        {QStringLiteral("completePreflight"), false}
-    };
+    return {{QStringLiteral("state"), ready ? QStringLiteral("ready") : QStringLiteral("blocked")},
+            {QStringLiteral("statusText"),
+             ready ? tr("The flight controller permits mission start. Review and confirm the route.")
+                   : tr("Mission start is unavailable. Check the flight-controller status and uploaded route.")},
+            {QStringLiteral("canConfirm"), ready},
+            {QStringLiteral("reasons"), reasons},
+            {QStringLiteral("source"), QStringLiteral("flight_controller")},
+            {QStringLiteral("healthAndArmingCheckReport"),
+             snapshot.value(QStringLiteral("healthAndArmingCheckReport")).toObject().toVariantMap()},
+            {QStringLiteral("vehicleId"), _activeVehicle ? QVariant(_activeVehicle->id()) : QVariant()},
+            {QStringLiteral("vehicleSessionId"), _vehicleSessionId},
+            {QStringLiteral("missionSignature"), missionSignature(snapshot)},
+            {QStringLiteral("currentMissionIndex"),
+             snapshot.value(QStringLiteral("mission")).toObject().value(QStringLiteral("currentIndex")).toInt(-1)},
+            {QStringLiteral("completePreflight"), false}};
 }
 
 QVariantMap FlightTaskService::prepareMissionExecution(Vehicle *expectedVehicle, bool should_wait_for_explanation)
@@ -230,6 +239,8 @@ QVariantMap FlightTaskService::prepareMissionExecution(Vehicle *expectedVehicle,
         {QStringLiteral("expiresAtUtc"),
          should_wait_for_explanation ? QString() : now.addMSecs(_confirmationTimeoutMs).toString(Qt::ISODateWithMs)},
         {QStringLiteral("completePreflight"), false}};
+    _missionExecution.insert(QStringLiteral("missionUpload"),
+                             qgcApp()->missionPlanningService()->uploads()->verifiedBinding(expectedVehicle));
     _confirmationAge.invalidate();
     if (!should_wait_for_explanation)
     {
@@ -460,15 +471,23 @@ QStringList FlightTaskService::_startProblems(bool checkPermissions) const
     QJsonObject requestedMission = _missionSnapshot.value(QStringLiteral("mission")).toObject();
     // Once arming has been requested, normal mission execution can advance the
     // current item before the next flight-state message. Keep the route bound.
-    if (_armCommandSent && mission.value(QStringLiteral("currentIndex")).toInt(-1) >= 0
-        && mission.value(QStringLiteral("currentIndex")).toInt(-1) < mission.value(QStringLiteral("itemCount")).toInt()) {
+    if (_armCommandSent && mission.value(QStringLiteral("currentIndex")).toInt(-1) >= 0 &&
+        mission.value(QStringLiteral("currentIndex")).toInt(-1) < mission.value(QStringLiteral("itemCount")).toInt())
+    {
         mission.remove(QStringLiteral("currentIndex"));
         requestedMission.remove(QStringLiteral("currentIndex"));
     }
-    if (mission != requestedMission) {
+    // Optional mission yaw uses NaN. Compare its persisted null representation, as the proposal hash does.
+    if (QJsonDocument(mission).toJson(QJsonDocument::Compact) !=
+        QJsonDocument(requestedMission).toJson(QJsonDocument::Compact))
+    {
         reasons.append(tr("The mission route or current item changed during mission start."));
     }
-    if (checkPermissions) reasons.append(_nativePermissionProblems());
+    if (checkPermissions)
+    {
+        reasons.append(_nativePermissionProblems());
+    }
+    reasons.append(qgcApp()->missionPlanningService()->uploads()->executionProblems(_missionVehicle));
     reasons.removeDuplicates();
     return reasons;
 }

@@ -45,6 +45,8 @@ private slots:
     void _missionChatPreparesCardOnly();
     void _missionPanelPersistenceAndLayout();
     void _missionPanelSingleTakeoffClick();
+    void verifiedDraftSessionBinding();
+    void editedDraftInvalidatesTakeoff();
 
    private:
     bool _prepareReady(FlightTaskService &service, bool withSpeedSetting = false);

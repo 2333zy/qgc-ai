@@ -1,3 +1,10 @@
+/**
+ * @file FlightSessionService.cc
+ * @brief Record confirmed flights with actual aircraft snapshots and verified draft provenance.
+ * @author Original contributors: see Git history; Codex (M4 provenance)
+ * @date 2026-11-12 (M4 provenance)
+ * @ingroup AnalyzeView
+ */
 #include "FlightSessionService.h"
 
 #include "AIDiagnosticContextBuilder.h"
@@ -141,31 +148,41 @@ QString FlightSessionService::beginSession(Vehicle *vehicle, const QVariantMap &
     _telemetry.start(flightId);
     const QString now = utcNow();
     _session = {
-        {QStringLiteral("schemaVersion"), 1}, {QStringLiteral("flightId"), flightId},
-        {QStringLiteral("requestId"), requestId}, {QStringLiteral("checkId"), readiness.value(QStringLiteral("checkId"))},
+        {QStringLiteral("schemaVersion"), 1},
+        {QStringLiteral("flightId"), flightId},
+        {QStringLiteral("requestId"), requestId},
+        {QStringLiteral("checkId"), readiness.value(QStringLiteral("checkId"))},
         {QStringLiteral("vehicleSessionId"), readiness.value(QStringLiteral("vehicleSessionId"))},
         {QStringLiteral("vehicleId"), vehicle->id()},
-        {QStringLiteral("vehicleIdentity"), QVariantMap{
-            {QStringLiteral("systemId"), vehicle->id()}, {QStringLiteral("componentId"), vehicle->defaultComponentId()},
-            {QStringLiteral("uid"), _vehicleUid ? QString::number(_vehicleUid) : QString()},
-            {QStringLiteral("firmwareMajor"), vehicle->firmwareMajorVersion()},
-            {QStringLiteral("firmwareMinor"), vehicle->firmwareMinorVersion()},
-            {QStringLiteral("firmwarePatch"), vehicle->firmwarePatchVersion()}}},
+        {QStringLiteral("vehicleIdentity"),
+         QVariantMap{{QStringLiteral("systemId"), vehicle->id()},
+                     {QStringLiteral("componentId"), vehicle->defaultComponentId()},
+                     {QStringLiteral("uid"), _vehicleUid ? QString::number(_vehicleUid) : QString()},
+                     {QStringLiteral("firmwareMajor"), vehicle->firmwareMajorVersion()},
+                     {QStringLiteral("firmwareMinor"), vehicle->firmwareMinorVersion()},
+                     {QStringLiteral("firmwarePatch"), vehicle->firmwarePatchVersion()}}},
         {QStringLiteral("routeContentHash"), routeContentHash(snapshot.value(QStringLiteral("mission")).toObject())},
         {QStringLiteral("mission"), snapshot.value(QStringLiteral("mission")).toObject().toVariantMap()},
+        {QStringLiteral("missionUpload"), request.value(QStringLiteral("missionUpload"))},
         {QStringLiteral("home"), snapshot.value(QStringLiteral("home")).toObject().toVariantMap()},
-        {QStringLiteral("preflightReport"), preflightReport}, {QStringLiteral("profile"), request.value(QStringLiteral("profile"))},
+        {QStringLiteral("preflightReport"), preflightReport},
+        {QStringLiteral("profile"), request.value(QStringLiteral("profile"))},
         {QStringLiteral("missionReadiness"), readiness},
-        {QStringLiteral("createdAtUtc"), now}, {QStringLiteral("confirmedAtUtc"), request.value(QStringLiteral("confirmedAtUtc"), now)},
+        {QStringLiteral("createdAtUtc"), now},
+        {QStringLiteral("confirmedAtUtc"), request.value(QStringLiteral("confirmedAtUtc"), now)},
         {QStringLiteral("state"), QStringLiteral("awaiting_takeoff")},
         {QStringLiteral("startupState"), QStringLiteral("setting_mode")},
         {QStringLiteral("statusText"), tr("Flight session created; waiting for takeoff confirmation.")},
-        {QStringLiteral("outcome"), QStringLiteral("unknown")}, {QStringLiteral("missionCompletion"), QStringLiteral("unknown")},
-        {QStringLiteral("observing"), true}, {QStringLiteral("telemetryFresh"), false},
-        {QStringLiteral("routeReferenceValid"), true}, {QStringLiteral("hadObservationGap"), false},
-        {QStringLiteral("landedStableMs"), _landedStableMs}, {QStringLiteral("stateFreshnessMs"), _freshnessMs},
-        {QStringLiteral("storage"), QStringLiteral("memory_only")}, {QStringLiteral("events"), QVariantList{}}
-    };
+        {QStringLiteral("outcome"), QStringLiteral("unknown")},
+        {QStringLiteral("missionCompletion"), QStringLiteral("unknown")},
+        {QStringLiteral("observing"), true},
+        {QStringLiteral("telemetryFresh"), false},
+        {QStringLiteral("routeReferenceValid"), true},
+        {QStringLiteral("hadObservationGap"), false},
+        {QStringLiteral("landedStableMs"), _landedStableMs},
+        {QStringLiteral("stateFreshnessMs"), _freshnessMs},
+        {QStringLiteral("storage"), QStringLiteral("memory_only")},
+        {QStringLiteral("events"), QVariantList{}}};
     _bindVehicle(vehicle);
     _history.append(_session);
     if (_history.size() > 50) _history.removeFirst();
