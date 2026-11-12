@@ -36,6 +36,8 @@ target_sources(${CMAKE_PROJECT_NAME}
         MissionItem.h
         MissionManager.cc
         MissionManager.h
+        MissionPlanningService.cc
+        MissionPlanningService.h
         MissionSettingsItem.cc
         MissionSettingsItem.h
         PlanCreator.cc
