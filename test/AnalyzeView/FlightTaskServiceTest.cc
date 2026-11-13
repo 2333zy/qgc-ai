@@ -78,6 +78,29 @@ bool reportMissionStart(Vehicle *vehicle, MockLink *link)
 }
 }  // namespace
 
+void FlightTaskServiceTest::monitoringTopicBinding()
+{
+    _connectMockLink();
+    FlightTaskService service;
+    QVERIFY(_prepareReady(service));
+    const QStringList initial = service.monitoringTopics();
+    QVERIFY(!service.setFlightMonitoring({"gps", "gps"}).value("ok").toBool());
+    QVERIFY(!service.setFlightMonitoring({"control"}).value("ok").toBool());
+    QCOMPARE(service.monitoringTopics(), initial);
+    QVERIFY(service.setFlightMonitoring({"gps"}).value("ok").toBool());
+    const QVariantMap proposal = service.prepareMissionExecution(_vehicle);
+    QCOMPARE(proposal.value("monitoringTopics").toStringList(), QStringList{"gps"});
+    QVERIFY(service.setFlightMonitoring({"route", "battery"}).value("pendingProposalUpdated").toBool());
+    const QStringList frozen{"battery", "route"};
+    QCOMPARE(service.missionExecution().value("monitoringTopics").toStringList(), frozen);
+    service.confirmMissionExecution(proposal.value("requestId").toString());
+    QVERIFY(service.sessions()->observing());
+    QCOMPARE(service.sessions()->currentSession().value("monitoringTopics").toStringList(), frozen);
+    QVERIFY(!service.setFlightMonitoring({}).value("pendingProposalUpdated").toBool());
+    QVERIFY(service.monitoringTopics().isEmpty());
+    QCOMPARE(service.sessions()->currentSession().value("monitoringTopics").toStringList(), frozen);
+}
+
 void FlightTaskServiceTest::verifiedDraftSessionBinding()
 {
     _connectMockLink();

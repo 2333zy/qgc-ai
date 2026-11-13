@@ -49,6 +49,7 @@ private slots:
     void verifiedReturnSettingSessionBinding();
     void changedReturnSettingInvalidatesTakeoff();
     void editedDraftInvalidatesTakeoff();
+    void monitoringTopicBinding();
 
    private:
     bool _prepareReady(FlightTaskService &service, bool withSpeedSetting = false);

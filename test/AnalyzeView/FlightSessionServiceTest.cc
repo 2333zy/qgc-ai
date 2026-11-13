@@ -682,6 +682,7 @@ void FlightSessionServiceTest::_flightRecordEndSave()
                              {"mission", snapshot.value("mission").toObject().toVariantMap()}};
     request.insert("missionUpload", upload);
     request.insert("returnSetting", return_setting);
+    request.insert("monitoringTopics", QStringList{"gps", "battery"});
     const QString id = sessions.beginSession(&vehicle, request, {}, preflight, snapshot);
     QVERIFY(!id.isEmpty());
     const QString path = QDir(_recordsDirectory.path()).filePath(QStringLiteral("FlightRecords/%1.json").arg(id));
@@ -713,6 +714,8 @@ void FlightSessionServiceTest::_flightRecordEndSave()
     QCOMPARE(report.value("missionUpload").toObject().toVariantMap(), upload);
     QCOMPARE(session.value("returnSetting").toObject().toVariantMap(), return_setting);
     QCOMPARE(report.value("returnSetting").toObject().toVariantMap(), return_setting);
+    QCOMPARE(session.value("monitoringTopics").toArray(), (QJsonArray{"gps", "battery"}));
+    QCOMPARE(report.value("monitoringTopics"), session.value("monitoringTopics"));
     QCOMPARE(session.value("outcome").toString(), QStringLiteral("landed_completion_unknown"));
     QCOMPARE(session.value("events").toArray().last().toObject().value("type").toString(), QStringLiteral("observation_ended"));
     const QJsonArray samples = record.value("samples").toArray();

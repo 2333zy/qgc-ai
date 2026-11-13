@@ -1124,7 +1124,7 @@ void AIDiagnosticControllerTest::_automaticQueriesKeepToolLoop_test()
     QTRY_COMPARE_WITH_TIMEOUT(answers.count(), 1, 5000);
     QCOMPARE(endpoint.requests.size(), 2);
     QCOMPARE(endpoint.requests.first().value(QStringLiteral("tools")).toArray().size(),
-             14 + MissionDraftTools::definitions().size());
+             15 + MissionDraftTools::definitions().size());
     QCOMPARE(endpoint.requests.first().value(QStringLiteral("tool_choice")).toString(), QStringLiteral("auto"));
 }
 
@@ -1354,6 +1354,30 @@ void AIDiagnosticControllerTest::_missionPlanToolReadsVehicleOnly()
     QCOMPARE(data.value("items").toArray().size(), _vehicle->missionManager()->missionItems().size());
     QVERIFY(!data.value("contentRevision").toString().isEmpty());
     QVERIFY(data.value("hasExplicitSpeed").toBool());
+    QCOMPARE(_mockLink->receivedMavCommandCount(MAV_CMD_COMPONENT_ARM_DISARM), 0);
+    QCOMPARE(_mockLink->receivedMavCommandCount(MAV_CMD_DO_SET_MODE), 0);
+}
+
+void AIDiagnosticControllerTest::monitoringToolHasNoControl()
+{
+    _connectMockLink();
+    AIDiagnosticController controller;
+    controller._bindRequestVehicle(_vehicle);
+    FlightTaskService *service = qgcApp()->flightTaskService();
+    const QStringList previous = service->monitoringTopics();
+    const auto restore = qScopeGuard([&] { service->setFlightMonitoring(previous); });
+    const QJsonObject good = _immediateToolResult(controller, "set_flight_monitoring",
+                                                  QJsonObject{{"topics", QJsonArray{"gps", "battery"}}});
+    QCOMPARE(good.value("status").toString(), QStringLiteral("ok"));
+    QCOMPARE(service->monitoringTopics(), (QStringList{"battery", "gps"}));
+    for (const QJsonObject &bad :
+         {QJsonObject{}, QJsonObject{{"topics", "gps"}}, QJsonObject{{"topics", QJsonArray{"gps", "gps"}}},
+          QJsonObject{{"topics", QJsonArray{"arm"}}}, QJsonObject{{"topics", QJsonArray{}}, {"execute", true}}})
+    {
+        QCOMPARE(_immediateToolResult(controller, "set_flight_monitoring", bad).value("status").toString(),
+                 QStringLiteral("invalid_arguments"));
+        QCOMPARE(service->monitoringTopics(), (QStringList{"battery", "gps"}));
+    }
     QCOMPARE(_mockLink->receivedMavCommandCount(MAV_CMD_COMPONENT_ARM_DISARM), 0);
     QCOMPARE(_mockLink->receivedMavCommandCount(MAV_CMD_DO_SET_MODE), 0);
 }

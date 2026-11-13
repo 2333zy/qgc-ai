@@ -435,6 +435,11 @@ QString AIDiagnosticController::_standardSystemPrompt() const
     return _responseLanguagePolicy() + QStringLiteral(" ") +
            tr("You are the experimental PX4 AI Flight Diagnostics assistant in QGroundControl with a hard local tool "
               "registry. "
+              "Use set_flight_monitoring when the user explicitly requests flight observation topics. "
+              "battery/gps/route/attitude are report focus, not flight permission or live error calculations. "
+              "Topics freeze when flight starts; later preference changes apply to the next flight. "
+              "Real-time follow-up uses received events and flight-controller alerts; precise route and attitude "
+              "errors require post-flight ULog evidence. No alerts never means a flight is healthy. "
               "Use only the provided versioned diagnostic context, tool results, and chat history. "
               "Do not invent values. If a value is missing, stale, unavailable, or a tool fails, say so. "
               "A tool status of ok means the read succeeded, not that the aircraft is healthy or safe to fly. "
@@ -1246,6 +1251,23 @@ QJsonArray AIDiagnosticController::_buildToolDefinitions() const
                       "value; wrong/missing/truncated output is not success. Returns raw value without assuming units. "
                       "Use get_parameter for cached metadata; never writes parameters.")},
                  {QStringLiteral("parameters"), parameterReadParameters}}}}};
+    const QJsonObject monitoring_topics{
+        {"type", "array"},
+        {"maxItems", 4},
+        {"items", QJsonObject{{"type", "string"}, {"enum", QJsonArray{"battery", "gps", "route", "attitude"}}}}};
+    const QJsonObject monitoring_parameters{{"type", "object"},
+                                            {"additionalProperties", false},
+                                            {"required", QJsonArray{"topics"}},
+                                            {"properties", QJsonObject{{"topics", monitoring_topics}}}};
+    definitions.append(QJsonObject{
+        {"type", "function"},
+        {"function",
+         QJsonObject{{"name", "set_flight_monitoring"},
+                     {"description",
+                      "Set flight observation/report topics only when the user asks. Replaces the topic list; "
+                      "empty clears topic focus. Updates a pending proposal, otherwise the next flight. "
+                      "Never changes an active flight's frozen topics or sends aircraft commands."},
+                     {"parameters", monitoring_parameters}}}});
     for (const QJsonValue &definition : MissionDraftTools::definitions())
     {
         definitions.append(definition);
@@ -1596,7 +1618,7 @@ bool AIDiagnosticController::_buildAIToolCommand(const QJsonObject &toolCall, Pe
         toolName == QStringLiteral("get_fact_group") || toolName == QStringLiteral("get_parameter") ||
         toolName == QStringLiteral("search_parameters") || toolName == QStringLiteral("get_health_report") ||
         toolName == QStringLiteral("get_mission_plan") || toolName == QStringLiteral("get_return_settings") ||
-        toolName == QStringLiteral("get_mission_readiness") ||
+        toolName == QStringLiteral("get_mission_readiness") || toolName == QStringLiteral("set_flight_monitoring") ||
         toolName == QStringLiteral("prepare_mission_execution") || toolName == QStringLiteral("get_link_status"))
     {
         builtCommand.executionKind = ToolExecutionImmediate;
@@ -1749,6 +1771,21 @@ QJsonObject AIDiagnosticController::_missionPlanForRequest() const
 
 QJsonObject AIDiagnosticController::_executeImmediateToolCommand(const PendingConsoleToolCommand &toolCommand)
 {
+        if (toolCommand.toolName == QStringLiteral("set_flight_monitoring"))
+        {
+            QStringList topics;
+            for (const QJsonValue &value : toolCommand.arguments.value("topics").toArray())
+            {
+                topics.append(value.toString());
+            }
+            const QVariantMap outcome = qgcApp()->flightTaskService()->setFlightMonitoring(topics);
+            QJsonObject result = _toolResultObject(toolCommand.toolCallId, toolCommand.toolName, toolCommand.arguments,
+                                                   outcome.value("ok").toBool() ? "ok" : "invalid_arguments",
+                                                   outcome.value("message").toString());
+            result.insert("source", "QGC local observation preferences");
+            result.insert("data", QJsonObject::fromVariantMap(outcome));
+            return result;
+        }
     if (MissionDraftTools::handles(toolCommand.toolName))
     {
         const QJsonObject outcome =
@@ -1867,8 +1904,9 @@ QJsonObject AIDiagnosticController::_executeImmediateToolCommand(const PendingCo
             const QJsonObject live = QJsonObject::fromVariantMap(service->missionExecution());
             if (live.value("requestId") == execution.value("requestId"))
             {
-                for (const QString &key : {QStringLiteral("state"), QStringLiteral("statusText"),
-                                           QStringLiteral("reasons"), QStringLiteral("awaitingExplanation")})
+                for (const QString &key :
+                     {QStringLiteral("state"), QStringLiteral("statusText"), QStringLiteral("reasons"),
+                      QStringLiteral("awaitingExplanation"), QStringLiteral("monitoringTopics")})
                 {
                     execution.insert(key, live.value(key));
                 }
@@ -3065,6 +3103,14 @@ QJsonObject AIDiagnosticController::_buildRequestContext(Vehicle *vehicle, const
                    QJsonObject::fromVariantMap(qgcApp()->missionPlanningService()->returnSettingState()));
     context.insert(QStringLiteral("missionUpload"),
                    QJsonObject::fromVariantMap(qgcApp()->missionPlanningService()->uploadState()));
+    context.insert(QStringLiteral("nextFlightMonitoringTopics"),
+                   QJsonArray::fromStringList(qgcApp()->flightTaskService()->monitoringTopics()));
+    const QVariantMap session = qgcApp()->flightTaskService()->sessions()->currentSession();
+    context.insert(QStringLiteral("flightObservation"),
+                   QJsonObject{{"flightId", session.value("flightId").toString()},
+                               {"observing", session.value("observing").toBool()},
+                               {"monitoringTopics",
+                                QJsonArray::fromStringList(session.value("monitoringTopics").toStringList())}});
     return context;
 }
 
@@ -3417,4 +3463,3 @@ void AIDiagnosticController::_clearReply(bool abortReply)
     reply->deleteLater();
     _timeoutTimer.stop();
 }
-

@@ -28,8 +28,9 @@ class FlightTaskService : public QObject
     Q_PROPERTY(QVariantMap missionExecution READ missionExecution NOTIFY missionExecutionChanged)
     Q_PROPERTY(FlightSessionService *sessions READ sessions CONSTANT)
     Q_PROPERTY(FlightLogAnalysisService *logAnalysis READ logAnalysis CONSTANT)
+    Q_PROPERTY(QStringList monitoringTopics READ monitoringTopics NOTIFY monitoringTopicsChanged)
 
-public:
+   public:
     explicit FlightTaskService(QObject *parent = nullptr);
     PreflightCheckController *preflight() { return &_preflight; }
     QVariantMap missionReadiness() const;
@@ -37,6 +38,18 @@ public:
     QVariantMap missionExecution() const { return _missionExecution; }
     FlightSessionService *sessions() { return &_sessions; }
     FlightLogAnalysisService *logAnalysis() { return &_logAnalysis; }
+
+    /** @brief Return the visible monitoring preferences for a pending or future flight. */
+    QStringList monitoringTopics() const
+    {
+        return monitoring_topics_;
+    }
+    /**
+     * @brief Set observation topics without granting any aircraft control permission.
+     * @param topics Unique entries from battery, gps, route and attitude; an empty list disables topic focus.
+     * @return Validation result and whether the pending proposal was updated. Active sessions stay frozen.
+     */
+    Q_INVOKABLE QVariantMap setFlightMonitoring(const QStringList &topics);
 
     /**
      * @brief Bind uploaded mission facts to a proposal without sending flight commands.
@@ -65,8 +78,9 @@ public:
 signals:
     void missionReadinessChanged();
     void missionExecutionChanged();
+    void monitoringTopicsChanged();
 
-private:
+   private:
     friend class FlightTaskServiceTest;
     friend class FlightSessionServiceTest;
     void _activeVehicleChanged(Vehicle *vehicle);
@@ -92,6 +106,7 @@ private:
     QElapsedTimer _confirmationAge;
     QPointer<Vehicle> _missionVehicle;
     QVariantMap _missionExecution;
+    QStringList monitoring_topics_{"battery", "gps", "route", "attitude"};
     QVariantMap _requestedReadiness;
     QJsonObject _missionSnapshot;
     // Human review starts after the explanation; repeated proposals never renew its deadline.

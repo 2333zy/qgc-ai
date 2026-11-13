@@ -204,6 +204,46 @@ QVariantMap FlightTaskService::missionReadiness() const
             {QStringLiteral("completePreflight"), false}};
 }
 
+QVariantMap FlightTaskService::setFlightMonitoring(const QStringList &topics)
+{
+    const QStringList allowed{"battery", "gps", "route", "attitude"};
+    QStringList normalized;
+    for (const QString &topic : topics)
+    {
+        if (!allowed.contains(topic) || normalized.contains(topic))
+        {
+            return {{"ok", false}, {"message", tr("关注点无效或重复；可选电池、GPS、航线和姿态。")}};
+        }
+        normalized.append(topic);
+    }
+    // Keep stable ordering for the proposal, tool response and saved flight record.
+    QStringList ordered;
+    for (const QString &topic : allowed)
+    {
+        if (normalized.contains(topic))
+        {
+            ordered.append(topic);
+        }
+    }
+    const QString state = _missionExecution.value("state").toString();
+    const bool can_update_proposal =
+        !_sessions.observing() && (state == "reviewing" || state == "awaiting_confirmation");
+    if (monitoring_topics_ != ordered)
+    {
+        monitoring_topics_ = ordered;
+        emit monitoringTopicsChanged();
+    }
+    if (can_update_proposal)
+    {
+        _missionExecution.insert("monitoringTopics", ordered);
+        emit missionExecutionChanged();
+    }
+    return {{"ok", true},
+            {"topics", ordered},
+            {"pendingProposalUpdated", can_update_proposal},
+            {"message", tr("关注点只用于事件跟进和飞后分析；已开始飞行的关注点保持不变。")}};
+}
+
 QVariantMap FlightTaskService::prepareMissionExecution(Vehicle *expectedVehicle, bool should_wait_for_explanation)
 {
     if (!expectedVehicle || expectedVehicle != _activeVehicle)
@@ -232,6 +272,7 @@ QVariantMap FlightTaskService::prepareMissionExecution(Vehicle *expectedVehicle,
         {QStringLiteral("vehicleId"), expectedVehicle->id()},
         {QStringLiteral("readinessSource"), QStringLiteral("flight_controller")},
         {QStringLiteral("readiness"), _requestedReadiness},
+        {QStringLiteral("monitoringTopics"), monitoring_topics_},
         {QStringLiteral("awaitingExplanation"), should_wait_for_explanation},
         {QStringLiteral("missionSignature"), _requestedReadiness.value(QStringLiteral("missionSignature"))},
         {QStringLiteral("mission"), _missionSnapshot.value(QStringLiteral("mission")).toObject().toVariantMap()},

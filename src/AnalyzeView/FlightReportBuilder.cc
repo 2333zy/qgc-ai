@@ -317,6 +317,7 @@ QJsonObject FlightReportBuilder::build(const QJsonObject &record)
             {"checkId", session.value("checkId")},
             {"missionUpload", session.value("missionUpload")},
             {"returnSetting", session.value("returnSetting")},
+            {"monitoringTopics", session.value("monitoringTopics")},
             {"routeContentHash", session.value("routeContentHash")},
             {"profile", session.value("profile")},
             {"outcome", outcome},
