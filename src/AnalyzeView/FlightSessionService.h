@@ -1,15 +1,23 @@
+/**
+ * @file FlightSessionService.h
+ * @brief Passive mission observations, bounded telemetry and persistent flight evidence.
+ * @author Original contributors: see Git history; Codex (M6 event subscription)
+ * @date 2026-11-13 (M6 event subscription)
+ * @ingroup AnalyzeView
+ */
 #pragma once
-
-#include "MAVLinkLib.h"
-#include "FlightTelemetryRecorder.h"
 
 #include <QtCore/QElapsedTimer>
 #include <QtCore/QJsonObject>
+#include <QtCore/QMap>
 #include <QtCore/QObject>
 #include <QtCore/QPointer>
-#include <QtCore/QTimer>
 #include <QtCore/QThreadPool>
+#include <QtCore/QTimer>
 #include <QtCore/QVariantMap>
+
+#include "FlightTelemetryRecorder.h"
+#include "MAVLinkLib.h"
 
 class Vehicle;
 
@@ -45,13 +53,19 @@ signals:
     void flightLanded(Vehicle *vehicle, const QVariantMap &session);
     void recordingSaved(const QString &flightId, const QString &path);
     void reportChanged();
+    /** @brief Emit a passive event with its owning flight ID, even after the recording event cap is reached. */
+    void eventObserved(const QString &flightId, const QVariantMap &event);
 
-private:
+   private:
     friend class FlightTaskServiceTest;
     friend class FlightSessionServiceTest;
+    friend class FlightFollowupService;
+    friend class FlightFollowupServiceTest;
+    void setFollowup(const QString &flightId, const QVariantMap &followup);
     void _bindVehicle(Vehicle *vehicle);
     void _detachVehicle();
     void _observeTelemetry(const mavlink_message_t &message);
+    bool observeMonitoringTelemetry(const mavlink_message_t &message);
     void _evaluate();
     void _checkRoute();
     void _interrupt(const QString &reason, bool resetTelemetry = false);
@@ -88,4 +102,6 @@ private:
     quint64 _vehicleUid = 0;
     int _freshnessMs = 3000;
     int _landedStableMs = 3000;
+    QMap<int, int> battery_states_;
+    int gps_fix_ = -1;
 };

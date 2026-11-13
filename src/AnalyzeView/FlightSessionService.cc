@@ -142,6 +142,8 @@ QString FlightSessionService::beginSession(Vehicle *vehicle, const QVariantMap &
     _landedState = MAV_LANDED_STATE_UNDEFINED;
     _armed = _everArmed = _linkLost = _routeChanged = _missionActiveObserved = false;
     _missionId = 0;
+    battery_states_.clear();
+    gps_fix_ = -1;
     _vehicleUid = vehicle->vehicleUID();
     _observing = true;
     const QString flightId = QUuid::createUuid().toString(QUuid::WithoutBraces);
@@ -310,11 +312,15 @@ void FlightSessionService::_observeTelemetry(const mavlink_message_t &message)
         _checkRoute();
         const int count = _session.value(QStringLiteral("mission")).toMap().value(QStringLiteral("itemCount")).toInt();
         if (current.mission_id && _missionId && current.mission_id != _missionId) {
-            if (!_routeChanged) _event(QStringLiteral("route_id_changed"), tr("The flight controller reported a different mission identity."));
+            const bool should_notify = !_routeChanged;
             _routeChanged = true;
             _session.insert(QStringLiteral("routeReferenceValid"), false);
             _session.insert(QStringLiteral("missionCompletion"), QStringLiteral("unknown"));
             _session.remove(QStringLiteral("missionCompletedAtUtc"));
+            if (should_notify)
+            {
+                _event("route_id_changed", tr("The flight controller reported a different mission identity."));
+            }
         }
         if (current.mission_id && !_missionId) _missionId = current.mission_id;
         if (current.mission_id) _session.insert(QStringLiteral("observedMissionId"), current.mission_id);
@@ -332,9 +338,120 @@ void FlightSessionService::_observeTelemetry(const mavlink_message_t &message)
                 _event(QStringLiteral("mission_complete"), tr("The flight controller explicitly reported mission completion."));
             }
         }
-    } else return;
+    }
+    else if (observeMonitoringTelemetry(message))
+    {
+        _publish();
+        return;
+    }
+    else
+    {
+        return;
+    }
     _evaluate();
     _publish();
+}
+
+bool FlightSessionService::observeMonitoringTelemetry(const mavlink_message_t &message)
+{
+    if (message.msgid == MAVLINK_MSG_ID_BATTERY_STATUS)
+    {
+        mavlink_battery_status_t value{};
+        mavlink_msg_battery_status_decode(&message, &value);
+        if (battery_states_.value(value.id, -1) == value.charge_state)
+        {
+            return false;
+        }
+        battery_states_.insert(value.id, value.charge_state);
+        double millivolts = 0.0;
+        bool has_voltage = false;
+        bool is_voltage_valid = true;
+        for (const quint16 voltage : value.voltages)
+        {
+            if (voltage != UINT16_MAX)
+            {
+                has_voltage = true;
+                is_voltage_valid = is_voltage_valid && voltage > 0;
+                millivolts += voltage;
+            }
+        }
+        for (const quint16 voltage : value.voltages_ext)
+        {
+            if (voltage > 0)
+            {
+                has_voltage = true;
+                millivolts += voltage;
+            }
+        }
+        const bool has_remaining = value.battery_remaining >= 0 && value.battery_remaining <= 100;
+        const bool has_charge_state = value.charge_state > MAV_BATTERY_CHARGE_STATE_UNDEFINED &&
+                                      value.charge_state < MAV_BATTERY_CHARGE_STATE_ENUM_END;
+        _event("battery_state",
+               tr("电池 %1 的飞控电池状态为 %2；未配置自定义电压判断门槛。").arg(value.id).arg(value.charge_state),
+               {{"source", "MAVLink.BATTERY_STATUS"},
+                {"batteryId", value.id},
+                {"chargeState", value.charge_state},
+                {"chargeStateAvailable", has_charge_state},
+                {"voltage",
+                 QVariantMap{{"unit", "V"},
+                             {"available", has_voltage && is_voltage_valid},
+                             {"value", has_voltage && is_voltage_valid ? QVariant(millivolts / 1000.0) : QVariant()}}},
+                {"remaining", QVariantMap{{"unit", "%"},
+                                          {"available", has_remaining},
+                                          {"value", has_remaining ? QVariant(value.battery_remaining) : QVariant()}}}});
+        return true;
+    }
+    if (message.msgid == MAVLINK_MSG_ID_GPS_RAW_INT)
+    {
+        mavlink_gps_raw_int_t value{};
+        mavlink_msg_gps_raw_int_decode(&message, &value);
+        if (gps_fix_ == value.fix_type)
+        {
+            return false;
+        }
+        gps_fix_ = value.fix_type;
+        const bool has_satellites = value.satellites_visible != UINT8_MAX;
+        _event("gps_fix", tr("GPS 定位类型为 %1（GPS_FIX_TYPE）；该数值不能单独证明定位精度。").arg(value.fix_type),
+               {{"source", "MAVLink.GPS_RAW_INT"},
+                {"fixType", value.fix_type},
+                {"fixTypeValid", value.fix_type < GPS_FIX_TYPE_ENUM_END},
+                {"satellitesVisible",
+                 QVariantMap{{"unit", "1"},
+                             {"available", has_satellites},
+                             {"value", has_satellites ? QVariant(value.satellites_visible) : QVariant()}}}});
+        return true;
+    }
+    if (message.msgid == MAVLINK_MSG_ID_STATUSTEXT)
+    {
+        mavlink_statustext_t value{};
+        mavlink_msg_statustext_decode(&message, &value);
+        if (value.severity > MAV_SEVERITY_WARNING)
+        {
+            return false;
+        }
+        const QByteArray bytes(value.text, sizeof(value.text));
+        const QString text = QString::fromUtf8(bytes.split('\0').first());
+        if (text.trimmed().isEmpty())
+        {
+            return false;
+        }
+        _event("flight_alert", text,
+               {{"source", "MAVLink.STATUSTEXT"},
+                {"severity", value.severity},
+                {"messageId", value.id},
+                {"chunkSequence", value.chunk_seq},
+                {"isFragment", value.id != 0}});
+        return true;
+    }
+    if (message.msgid == MAVLINK_MSG_ID_MISSION_ITEM_REACHED)
+    {
+        mavlink_mission_item_reached_t value{};
+        mavlink_msg_mission_item_reached_decode(&message, &value);
+        _event("mission_item_reached", tr("飞控报告已到达任务项 %1；这不等于整条航线已完成。").arg(value.seq),
+               {{"source", "MAVLink.MISSION_ITEM_REACHED"}, {"sequence", value.seq}});
+        return true;
+    }
+    return false;
 }
 
 void FlightSessionService::_checkRoute()
@@ -347,11 +464,16 @@ void FlightSessionService::_checkRoute()
         _session.insert(QStringLiteral("missionCompletion"), QStringLiteral("unknown"));
         _session.remove(QStringLiteral("missionCompletedAtUtc"));
     } else if (routeContentHash(mission) != _session.value(QStringLiteral("routeContentHash")).toString()) {
-        if (!_routeChanged) _event(QStringLiteral("route_changed"), tr("The mission content changed; the initial route is no longer a verified reference."));
+        const bool should_notify = !_routeChanged;
         _routeChanged = true;
         _session.insert(QStringLiteral("routeReferenceValid"), false);
         _session.insert(QStringLiteral("missionCompletion"), QStringLiteral("unknown"));
         _session.remove(QStringLiteral("missionCompletedAtUtc"));
+        if (should_notify)
+        {
+            _event("route_changed",
+                   tr("The mission content changed; the initial route is no longer a verified reference."));
+        }
     } else _session.insert(QStringLiteral("routeReferenceValid"), !_routeChanged);
     _publish();
 }
@@ -545,15 +667,49 @@ void FlightSessionService::_setState(const QString &state, const QString &text)
 void FlightSessionService::_event(const QString &type, const QString &text, const QVariantMap &data)
 {
     QVariantList events = _session.value(QStringLiteral("events")).toList();
-    if (events.size() >= 1000) {
-        _session.insert(QStringLiteral("eventsTruncated"), true);
-        return;
+    QString source = data.value("source", "QGC.FlightSessionService").toString();
+    if (type == "mode" || type == "armed" || type == "disarmed")
+    {
+        source = "MAVLink.HEARTBEAT";
     }
-    events.append(QVariantMap{{QStringLiteral("eventId"), QUuid::createUuid().toString(QUuid::WithoutBraces)},
-                             {QStringLiteral("type"), type}, {QStringLiteral("text"), text},
-                             {QStringLiteral("atUtc"), utcNow()}, {QStringLiteral("offsetMs"), _clock.elapsed()},
-                             {QStringLiteral("data"), data}});
-    _session.insert(QStringLiteral("events"), events);
+    else if (type == "mission_progress" || type == "mission_complete")
+    {
+        source = "MAVLink.MISSION_CURRENT";
+    }
+    else if (type == "landed_state")
+    {
+        source = "MAVLink.EXTENDED_SYS_STATE";
+    }
+    const QVariantMap event{{"eventId", QUuid::createUuid().toString(QUuid::WithoutBraces)},
+                            {"type", type},
+                            {"text", text},
+                            {"source", source},
+                            {"atUtc", utcNow()},
+                            {"offsetMs", _clock.elapsed()},
+                            {"data", data}};
+    if (events.size() >= 1000)
+    {
+        _session.insert(QStringLiteral("eventsTruncated"), true);
+    }
+    else
+    {
+        events.append(event);
+        _session.insert(QStringLiteral("events"), events);
+    }
+    // Direct subscribers must see the same message's freshness and route validity, not the prior publication.
+    _session.insert("telemetry", _telemetry.summary(_clock.elapsed()).toVariantMap());
+    emit eventObserved(_session.value("flightId").toString(), event);
+}
+
+void FlightSessionService::setFollowup(const QString &flightId, const QVariantMap &followup)
+{
+    if (!flightId.isEmpty() && flightId == _session.value("flightId").toString() &&
+        followup.value("flightId").toString() == flightId &&
+        _session.value("storage").toString() == QStringLiteral("memory_only"))
+    {
+        // The owning follow-up service notifies its own UI. Do not reenter the session lifecycle here.
+        _session.insert("followup", followup);
+    }
 }
 
 void FlightSessionService::_publish()

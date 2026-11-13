@@ -331,6 +331,7 @@ Item {
                 }
 
                 AIMissionPanel { id: missionPanel; objectName: "aiMissionPanel"; Layout.fillWidth: true }
+                AIFlightFollowupPanel { objectName: "aiFlightFollowupPanel"; Layout.fillWidth: true }
                 AIFlightSessionPanel { Layout.fillWidth: true }
                 AIFlightLogAnalysisPanel { Layout.fillWidth: true }
                 AIFlightReportPanel { Layout.fillWidth: true }

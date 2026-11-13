@@ -31,6 +31,8 @@ target_sources(${CMAKE_PROJECT_NAME}
         MissionPlanSummary.h
         FlightSessionService.cc
         FlightSessionService.h
+        FlightFollowupService.cc
+        FlightFollowupService.h
         FlightTelemetryRecorder.cc
         FlightTelemetryRecorder.h
         FlightReportBuilder.cc
@@ -73,6 +75,7 @@ qt_add_qml_module(AnalyzeViewModule
         AIPreflightPanel.qml
         AIMissionPanel.qml
         AIFlightSessionPanel.qml
+        AIFlightFollowupPanel.qml
         AIFlightReportPanel.qml
         AIFlightLogAnalysisPanel.qml
         AnalyzeView.qml

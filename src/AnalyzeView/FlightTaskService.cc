@@ -43,10 +43,7 @@ QString missionSignature(const QJsonObject &snapshot)
 } // namespace
 
 FlightTaskService::FlightTaskService(QObject *parent)
-    : QObject(parent)
-    , _preflight(this)
-    , _sessions(this)
-    , _logAnalysis(&_sessions, this)
+    : QObject(parent), _preflight(this), _sessions(this), _logAnalysis(&_sessions, this), followup_(&_sessions, this)
 {
     _missionTimer.setInterval(100);
     connect(&_missionTimer, &QTimer::timeout, this, &FlightTaskService::_refreshMissionExecution);

@@ -301,6 +301,8 @@ void QGCApplication::init()
     qmlRegisterUncreatableType<MissionPlanningService>("QGroundControl.Controllers", 1, 0,
                                                      "MissionPlanningService", "Owned by the application");
     qmlRegisterUncreatableType<FlightSessionService>("QGroundControl.Controllers", 1, 0, "FlightSessionService", "Owned by FlightTaskService");
+    qmlRegisterUncreatableType<FlightFollowupService>("QGroundControl.Controllers", 1, 0, "FlightFollowupService",
+                                                      "Owned by FlightTaskService");
     qmlRegisterUncreatableType<FlightLogAnalysisService>("QGroundControl.Controllers", 1, 0, "FlightLogAnalysisService", "Owned by FlightTaskService");
     qmlRegisterType<MAVLinkConsoleController>("QGroundControl.Controllers", 1, 0, "MAVLinkConsoleController");
 

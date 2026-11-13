@@ -29,6 +29,7 @@
 #include "FlightTaskServiceTest.h"
 #include "MissionPlanSummaryTest.h"
 #include "FlightSessionServiceTest.h"
+#include "FlightFollowupServiceTest.h"
 #include "FlightReportBuilderTest.h"
 #include "FlightLogAnalysisServiceTest.h"
 #include "PX4LogParserTest.h"
@@ -166,6 +167,7 @@ int runTests(bool stress, QStringView unitTestOptions)
     UT_REGISTER_TEST(FlightTaskServiceTest)
     UT_REGISTER_TEST(MissionPlanSummaryTest)
     UT_REGISTER_TEST(FlightSessionServiceTest)
+    UT_REGISTER_TEST(FlightFollowupServiceTest)
     UT_REGISTER_TEST(FlightReportBuilderTest)
     UT_REGISTER_TEST(FlightLogAnalysisServiceTest)
     UT_REGISTER_TEST(PX4LogParserTest)

@@ -84,6 +84,11 @@ public:
     Q_INVOKABLE void askWithEvidence(const QString &question, const QString &consoleText);
     void analyzeFlightLog(const QJsonObject &analysis, const QString &question = QString());
     /**
+     * @brief Explain a bounded event batch, with no tools or active-vehicle binding.
+     * @param evidence Versioned event JSON with the flight ID and reception timestamps.
+     */
+    void explainFlightEvents(const QJsonObject &evidence);
+    /**
      * @brief Recognize clear mission requests for the local fallback and initial facts.
      * @param question Latest user text, excluding history and attached evidence.
      * @return Whether to prepare a proposal locally; the model can recognize additional expressions.

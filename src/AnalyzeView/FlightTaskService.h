@@ -17,6 +17,7 @@
 #include "PreflightCheckController.h"
 #include "FlightSessionService.h"
 #include "FlightLogAnalysisService.h"
+#include "FlightFollowupService.h"
 
 /// Application-owned flight-controller readiness, mission proposals, and human-confirmed startup.
 class FlightTaskService : public QObject
@@ -29,6 +30,7 @@ class FlightTaskService : public QObject
     Q_PROPERTY(FlightSessionService *sessions READ sessions CONSTANT)
     Q_PROPERTY(FlightLogAnalysisService *logAnalysis READ logAnalysis CONSTANT)
     Q_PROPERTY(QStringList monitoringTopics READ monitoringTopics NOTIFY monitoringTopicsChanged)
+    Q_PROPERTY(FlightFollowupService *followup READ followup CONSTANT)
 
    public:
     explicit FlightTaskService(QObject *parent = nullptr);
@@ -43,6 +45,11 @@ class FlightTaskService : public QObject
     QStringList monitoringTopics() const
     {
         return monitoring_topics_;
+    }
+    /** @brief Return the passive follow-up service for the observed flight. */
+    FlightFollowupService *followup()
+    {
+        return &followup_;
     }
     /**
      * @brief Set observation topics without granting any aircraft control permission.
@@ -99,6 +106,7 @@ signals:
     PreflightCheckController _preflight;
     FlightSessionService _sessions;
     FlightLogAnalysisService _logAnalysis;
+    FlightFollowupService followup_;
     QPointer<Vehicle> _activeVehicle;
     QList<QMetaObject::Connection> _vehicleConnections;
     QString _vehicleSessionId;

@@ -318,6 +318,7 @@ QJsonObject FlightReportBuilder::build(const QJsonObject &record)
             {"missionUpload", session.value("missionUpload")},
             {"returnSetting", session.value("returnSetting")},
             {"monitoringTopics", session.value("monitoringTopics")},
+            {"followup", session.value("followup")},
             {"routeContentHash", session.value("routeContentHash")},
             {"profile", session.value("profile")},
             {"outcome", outcome},

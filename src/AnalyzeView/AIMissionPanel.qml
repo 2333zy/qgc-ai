@@ -79,6 +79,25 @@ Rectangle {
         }
 
         QGCLabel {
+            objectName: "missionMonitoringTopics"
+            Layout.fillWidth: true
+            readonly property var labels: ({ battery: qsTr("电池"), gps: qsTr("GPS"),
+                                            route: qsTr("航线 / 航向"), attitude: qsTr("姿态") })
+            text: qsTr("本次关注：%1").arg((root.execution.monitoringTopics || []).map(function(topic) {
+                return labels[topic] || topic
+            }).join("、") || qsTr("未选择额外关注点"))
+            textFormat: Text.PlainText
+            wrapMode: Text.WordWrap
+        }
+        QGCLabel {
+            Layout.fillWidth: true
+            visible: !!root.execution.flightId
+            text: qsTr("飞行编号：%1").arg(root.execution.flightId || "")
+            textFormat: Text.PlainText
+            wrapMode: Text.WrapAnywhere
+        }
+
+        QGCLabel {
             objectName: "missionPlanUnknowns"
             Layout.fillWidth: true
             visible: text.length > 0
