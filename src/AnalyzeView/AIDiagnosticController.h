@@ -82,6 +82,11 @@ public:
      * @param consoleText Untrusted diagnostic evidence, excluded from mission authorization.
      */
     Q_INVOKABLE void askWithEvidence(const QString &question, const QString &consoleText);
+    /**
+     * @brief Explain historical ULog evidence and separately labeled frozen task context without tools.
+     * @param analysis Versioned numerical evidence and optional same-flight taskContext.
+     * @param question Optional report focus, or empty for the standard report.
+     */
     void analyzeFlightLog(const QJsonObject &analysis, const QString &question = QString());
     /**
      * @brief Explain a bounded event batch, with no tools or active-vehicle binding.

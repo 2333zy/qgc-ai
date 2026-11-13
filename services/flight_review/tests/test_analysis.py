@@ -1,3 +1,10 @@
+"""ULog numerical regressions independent of model descriptions.
+
+Author: Original contributors: see Git history; Codex (M6 context regression).
+Date: 2026-11-13 (M6 context regression).
+Module: Flight Review tests.
+"""
+
 import json
 from pathlib import Path
 import struct
@@ -32,6 +39,31 @@ def write_sample_ulog(path):
 
 
 class AnalysisTest(unittest.TestCase):
+    def test_task_focus_does_not_invent_missing_log_metrics(self):
+        """A frozen route and requested focus cannot substitute for missing flight data."""
+        session = {
+            "flightId": "m6-fixed-ulog-flight",
+            "monitoringTopics": ["gps", "route", "attitude", "battery"],
+            "routeReferenceValid": True,
+            "missionUpload": {"draftId": "verified-draft", "revision": 3, "verified": True},
+            "returnSetting": {"parameterName": "RTL_RETURN_ALT", "requestedValue": 10.0},
+            "mission": {"items": [
+                {"command": 16, "frame": 3, "coordinate": {"latitude": 30, "longitude": 103}},
+                {"command": 16, "frame": 3, "coordinate": {"latitude": 30.001, "longitude": 103.001}},
+            ]},
+        }
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "sample.ulg"
+            write_sample_ulog(path)
+            result, _plots = build_analysis(ULog(str(path)), session)
+        self.assertEqual(result["flightId"], session["flightId"])
+        self.assertEqual(result["metrics"]["batteries"][0]["voltage_v"]["min"], 14)
+        self.assertFalse(result["metrics"]["gps"]["available"])
+        self.assertFalse(result["metrics"]["routeComparison"]["available"])
+        self.assertFalse(result["metrics"]["attitudeTracking"]["available"])
+        self.assertEqual(result["dataQuality"]["state"], "partial")
+        json.dumps(result, allow_nan=False)
+
     def test_real_ulog_filters_ground_and_preserves_missing_items(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory)/"sample.ulg"

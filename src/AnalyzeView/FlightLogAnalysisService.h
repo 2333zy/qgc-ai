@@ -1,3 +1,10 @@
+/**
+ * @file FlightLogAnalysisService.h
+ * @brief Post-flight transfer, local analysis and evidence-only task reports.
+ * @author Original contributors: see Git history; Codex (M6 report context)
+ * @date 2026-11-13 (M6 report context)
+ * @ingroup AnalyzeView
+ */
 #pragma once
 
 #include <QtCore/QDateTime>
@@ -34,6 +41,10 @@ public:
     Q_INVOKABLE void chooseLog(uint logId);
     Q_INVOKABLE void retry();
     Q_INVOKABLE void analyzeLocalFile(const QUrl &url);
+    /**
+     * @brief Analyze ULog evidence with the same flight's frozen task context, never live vehicle state.
+     * @param question Optional report focus; an empty string requests the standard evidence-based report.
+     */
     Q_INVOKABLE void generateAIReport(const QString &question = QString());
 
 signals:

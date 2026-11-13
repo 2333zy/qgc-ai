@@ -1,3 +1,10 @@
+/**
+ * @file FlightLogAnalysisService.cc
+ * @brief Local ULog analysis and AI reports with frozen task provenance.
+ * @author Original contributors: see Git history; Codex (M6 report context)
+ * @date 2026-11-13 (M6 report context)
+ * @ingroup AnalyzeView
+ */
 #include "FlightLogAnalysisService.h"
 
 #include "AIDiagnosticController.h"
@@ -38,6 +45,76 @@ bool writeFile(const QString &path, const QByteArray &contents)
     QSaveFile file(path);
     file.setDirectWriteFallback(false);
     return file.open(QIODevice::WriteOnly) && file.write(contents) == contents.size() && file.commit();
+}
+
+QJsonObject flightTaskContext(const QVariantMap &session)
+{
+    const QJsonObject snapshot = QJsonObject::fromVariantMap(session);
+    const bool has_confirmed_task = !snapshot.value("requestId").toString().isEmpty();
+    QJsonObject context{
+        {"format", "qgc-frozen-flight-task-context"},
+        {"hasConfirmedTask", has_confirmed_task},
+        {"source", has_confirmed_task ? "QGC session frozen at human confirmation; final passive observations appended"
+                                      : "QGC log-import context; no confirmed mission or flight focus is bound"},
+        {"timeSemantics",
+         "UTC/offsetMs are QGC receive times. ULog timestamps use a separate clock; "
+         "no exact synchronization is assumed."}};
+    for (const QString &key :
+         {QStringLiteral("flightId"), QStringLiteral("requestId"), QStringLiteral("vehicleIdentity"),
+          QStringLiteral("monitoringTopics"), QStringLiteral("routeContentHash"), QStringLiteral("routeReferenceValid"),
+          QStringLiteral("home"), QStringLiteral("homeReferenceChanged"), QStringLiteral("returnSetting"),
+          QStringLiteral("outcome"), QStringLiteral("missionCompletion"), QStringLiteral("hadObservationGap"),
+          QStringLiteral("eventsTruncated"), QStringLiteral("confirmedAtUtc"), QStringLiteral("observationEndedAtUtc")})
+    {
+        context.insert(key, snapshot.value(key));
+    }
+    // Preserve verified provenance without duplicating the full uploaded mission and parameter snapshots.
+    const QJsonObject upload = snapshot.value("missionUpload").toObject();
+    QJsonObject upload_summary;
+    for (const QString &key :
+         {QStringLiteral("uploadId"), QStringLiteral("draftId"), QStringLiteral("revision"), QStringLiteral("verified"),
+          QStringLiteral("readbackComplete"), QStringLiteral("verifiedAtUtc")})
+    {
+        upload_summary.insert(key, upload.value(key));
+    }
+    context.insert("missionUpload", upload_summary);
+    const auto bounded = [](const QJsonArray &values, int maximum, bool should_keep_latest)
+    {
+        QJsonArray result;
+        const qsizetype start = should_keep_latest ? qMax<qsizetype>(0, values.size() - maximum) : 0;
+        for (qsizetype index = start; index < values.size() && result.size() < maximum; ++index)
+        {
+            result.append(values.at(index));
+        }
+        return result;
+    };
+    constexpr int MAX_CONTEXT_MISSION_ITEMS = 40;
+    constexpr int MAX_CONTEXT_EVENTS = 60;
+    QJsonObject mission = snapshot.value("mission").toObject();
+    const QJsonArray items = mission.value("items").toArray();
+    mission.insert("items", bounded(items, MAX_CONTEXT_MISSION_ITEMS, false));
+    mission.insert("omittedItems", qMax<qsizetype>(0, items.size() - MAX_CONTEXT_MISSION_ITEMS));
+    context.insert("mission", mission);
+    const QJsonArray events = snapshot.value("events").toArray();
+    context.insert("events", bounded(events, MAX_CONTEXT_EVENTS, true));
+    context.insert("omittedEvents", qMax<qsizetype>(0, events.size() - MAX_CONTEXT_EVENTS));
+    const QJsonObject followup = snapshot.value("followup").toObject();
+    const QJsonArray followed_events = followup.value("events").toArray();
+    context.insert(
+        "followup",
+        QJsonObject{
+            {"source", "QGC passive events only; earlier model explanations are deliberately excluded as evidence"},
+            {"events", bounded(followed_events, MAX_CONTEXT_EVENTS, true)},
+            {"omittedEvents", qMax<qsizetype>(0, followed_events.size() - MAX_CONTEXT_EVENTS) +
+                                  followup.value("omittedLocalEvents").toInteger()},
+            {"aiState", followup.value("aiState")},
+            {"requestCount", followup.value("requestCount")},
+            {"omittedAIEvents", followup.value("omittedAIEvents")}});
+    context.insert("limitations",
+                   "Task/return settings are preflight snapshots, not proof of unchanged in-flight "
+                   "parameters. QGC events are reception observations, not ULog measurements. "
+                   "Missing context is unknown. Full session is in context.json.");
+    return context;
 }
 }
 
@@ -467,7 +544,13 @@ void FlightLogAnalysisService::_analysisFinished()
 void FlightLogAnalysisService::generateAIReport(const QString &question)
 {
     if (_analysis.isEmpty() || _reportAI->busy()) return;
+    if (_analysis.value("flightId").toString() != _job.session.value("flightId").toString())
+    {
+        _fail(tr("日志分析与冻结任务的飞行编号不一致，未发送 AI 报告请求。"));
+        return;
+    }
     QJsonObject evidence = _analysis;
+    evidence.insert("taskContext", flightTaskContext(_job.session));
     QJsonObject parameters = evidence.value("parameters").toObject();
     parameters.remove("initialValues"); // Full values remain in the saved analysis.json.
     const auto bounded = [](const QJsonArray &values, int maximum) {

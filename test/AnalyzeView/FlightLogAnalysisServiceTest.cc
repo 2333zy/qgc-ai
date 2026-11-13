@@ -1,3 +1,10 @@
+/**
+ * @file FlightLogAnalysisServiceTest.cc
+ * @brief Verify log association, isolated model inputs and frozen mission provenance.
+ * @author Original contributors: see Git history; Codex (M6 provenance assertions)
+ * @date 2026-11-13 (M6 provenance assertions)
+ * @ingroup AnalyzeViewTest
+ */
 #include "FlightLogAnalysisServiceTest.h"
 #include "FlightLogAnalysisService.h"
 #include "AIAssistantSettings.h"
@@ -159,7 +166,27 @@ void FlightLogAnalysisServiceTest::_analysisToAIAndLocalReport()
         });
     });
     FlightLogAnalysisService service(nullptr);
-    service._job.session = {{"flightId", "pipeline-test"}};
+    QJsonArray many_items;
+    for (int index = 0; index < 50; ++index)
+    {
+        many_items.append(QJsonObject{{"sequenceNumber", index}, {"command", 16}});
+    }
+    service._job.session = {
+        {"flightId", "pipeline-test"},
+        {"requestId", "human-confirmed-request"},
+        {"monitoringTopics", QStringList{"gps", "route"}},
+        {"routeContentHash", "frozen-route-test"},
+        {"routeReferenceValid", true},
+        {"mission", QJsonObject{{"items", many_items}}.toVariantMap()},
+        {"missionUpload", QVariantMap{{"uploadId", "verified-upload-test"},
+                                      {"draftId", "frozen-draft"},
+                                      {"revision", 3},
+                                      {"verified", true},
+                                      {"readbackComplete", true}}},
+        {"returnSetting", QVariantMap{{"parameterName", "RTL_RETURN_ALT"}, {"requestedValue", 10.0}}},
+        {"followup", QVariantMap{{"aiState", "ended"},
+                                 {"events", QVariantList{}},
+                                 {"explanations", QVariantList{QVariantMap{{"text", "UNVERIFIED_MODEL_CLAIM"}}}}}}};
     service._current = {{"flightId", "pipeline-test"}, {"directory", directory.path()}, {"logPath", logPath}};
     service._backendUrl = QUrl(base);
     service._backendStorage = directory.path();
@@ -168,10 +195,27 @@ void FlightLogAnalysisServiceTest::_analysisToAIAndLocalReport()
     QCOMPARE(analysisCalls, 1);
     QVERIFY(analysisRequest.contains("ULog-upload-test"));
     QVERIFY(analysisRequest.contains("pipeline-test"));
+    QVERIFY(analysisRequest.contains("frozen-route-test"));
     QVERIFY(!modelRequest.contains("tools"));
     const QString evidence = modelRequest.value("messages").toArray().last().toObject().value("content").toString();
     QVERIFY(evidence.contains("15.5"));
     QVERIFY(!evidence.contains("initialValues"));
+    QVERIFY(evidence.contains("qgc-frozen-flight-task-context"));
+    QVERIFY(evidence.contains("frozen-route-test"));
+    QVERIFY(evidence.contains("frozen-draft"));
+    QVERIFY(evidence.contains("RTL_RETURN_ALT"));
+    QVERIFY(!evidence.contains("UNVERIFIED_MODEL_CLAIM"));
+    QFile ai_input(directory.filePath("ai_input.json"));
+    QVERIFY(ai_input.open(QIODevice::ReadOnly));
+    const QJsonObject task_context =
+        QJsonDocument::fromJson(ai_input.readAll()).object().value("taskContext").toObject();
+    QCOMPARE(task_context.value("flightId").toString(), QStringLiteral("pipeline-test"));
+    QCOMPARE(task_context.value("monitoringTopics").toArray(), (QJsonArray{"gps", "route"}));
+    QCOMPARE(task_context.value("mission").toObject().value("items").toArray().size(), 40);
+    QCOMPARE(task_context.value("mission").toObject().value("omittedItems").toInt(), 10);
+    QVERIFY(task_context.value("missionUpload").toObject().value("verified").toBool());
+    QVERIFY(task_context.value("hasConfirmedTask").toBool());
+    QCOMPARE(task_context.value("returnSetting").toObject().value("requestedValue").toDouble(), 10.0);
     QFile report(directory.filePath("report.md"));
     QVERIFY(report.open(QIODevice::ReadOnly));
     QCOMPARE(QString::fromUtf8(report.readAll()), QStringLiteral("已基于 ULog 数值生成测试报告。"));
@@ -186,4 +230,20 @@ void FlightLogAnalysisServiceTest::_analysisToAIAndLocalReport()
     QCOMPARE(analysisCalls, 2);
     QVERIFY(service._analysis.isEmpty());
     QVERIFY(modelRequest.isEmpty());
+    // A later manual import must not inherit the preceding confirmed route or topic focus.
+    QTemporaryDir imported_directory;
+    QVERIFY(imported_directory.isValid());
+    service._job.session = {{"flightId", "manual-import-test"}};
+    service._current = {{"flightId", "manual-import-test"}, {"directory", imported_directory.path()}};
+    service._analysis = {{"format", "qgc-ulog-analysis"}, {"flightId", "manual-import-test"}};
+    service.generateAIReport();
+    QTRY_COMPARE_WITH_TIMEOUT(service.current().value("state").toString(), QStringLiteral("completed"), 5000);
+    QFile imported_input(imported_directory.filePath("ai_input.json"));
+    QVERIFY(imported_input.open(QIODevice::ReadOnly));
+    const QJsonObject imported_context =
+        QJsonDocument::fromJson(imported_input.readAll()).object().value("taskContext").toObject();
+    QVERIFY(!imported_context.value("hasConfirmedTask").toBool());
+    QVERIFY(!imported_context.contains("monitoringTopics"));
+    QVERIFY(imported_context.value("missionUpload").toObject().isEmpty());
+    QVERIFY(!QJsonDocument(imported_context).toJson().contains("frozen-draft"));
 }
