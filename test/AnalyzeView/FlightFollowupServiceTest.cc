@@ -211,6 +211,18 @@ void FlightFollowupServiceTest::sourceEventsPreserveUnknowns()
     QCOMPARE(lastEvent(sessions).value("data").toMap().value("chunkSequence").toInt(), 1);
     QVERIFY(lastEvent(sessions).value("data").toMap().value("isFragment").toBool());
     QVERIFY(!lastEvent(sessions).value("atUtc").toString().isEmpty());
+    alert.id = 0;
+    alert.chunk_seq = 0;
+    mavlink_msg_statustext_encode(vehicle.id(), vehicle.defaultComponentId(), &message, &alert);
+    emit vehicle.mavlinkMessageReceived(message);
+    const qsizetype first_warning_count = followup.current().value("events").toList().size();
+    // Two warnings may have identical severity/IDs but different payload text.
+    alert.text[0] = 'X';
+    mavlink_msg_statustext_encode(vehicle.id(), vehicle.defaultComponentId(), &message, &alert);
+    emit vehicle.mavlinkMessageReceived(message);
+    QCOMPARE(followup.current().value("events").toList().size(), first_warning_count + 1);
+    emit vehicle.mavlinkMessageReceived(message);
+    QCOMPARE(followup.current().value("events").toList().size(), first_warning_count + 1);
     QCOMPARE(endpoint.requests.size(), 0);
 }
 

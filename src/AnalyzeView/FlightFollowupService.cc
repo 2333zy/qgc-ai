@@ -139,7 +139,8 @@ void FlightFollowupService::observe(const QString &flight_id, const QVariantMap 
     if (!events.isEmpty() && type != "observation_ended")
     {
         const QVariantMap previous = events.last().toMap();
-        if (previous.value("type") == event.value("type") && previous.value("data") == event.value("data") &&
+        if (previous.value("type") == event.value("type") && previous.value("text") == event.value("text") &&
+            previous.value("data") == event.value("data") &&
             event.value("offsetMs").toLongLong() - previous.value("offsetMs").toLongLong() < REQUEST_INTERVAL_MS)
         {
             return;

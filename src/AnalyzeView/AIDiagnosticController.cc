@@ -482,6 +482,8 @@ QString AIDiagnosticController::_standardSystemPrompt() const
               "Use set_flight_monitoring when the user explicitly requests flight observation topics. "
               "battery/gps/route/attitude are report focus, not flight permission or live error calculations. "
               "Topics freeze when flight starts; later preference changes apply to the next flight. "
+              "flightObservation is a recorded session; check its aircraft and connection identity before "
+              "relating it to the current active aircraft. "
               "Real-time follow-up uses received events and flight-controller alerts; precise route and attitude "
               "errors require post-flight ULog evidence. No alerts never means a flight is healthy. "
               "Use only the provided versioned diagnostic context, tool results, and chat history. "
@@ -1815,21 +1817,21 @@ QJsonObject AIDiagnosticController::_missionPlanForRequest() const
 
 QJsonObject AIDiagnosticController::_executeImmediateToolCommand(const PendingConsoleToolCommand &toolCommand)
 {
-        if (toolCommand.toolName == QStringLiteral("set_flight_monitoring"))
+    if (toolCommand.toolName == QStringLiteral("set_flight_monitoring"))
+    {
+        QStringList topics;
+        for (const QJsonValue &value : toolCommand.arguments.value("topics").toArray())
         {
-            QStringList topics;
-            for (const QJsonValue &value : toolCommand.arguments.value("topics").toArray())
-            {
-                topics.append(value.toString());
-            }
-            const QVariantMap outcome = qgcApp()->flightTaskService()->setFlightMonitoring(topics);
-            QJsonObject result = _toolResultObject(toolCommand.toolCallId, toolCommand.toolName, toolCommand.arguments,
-                                                   outcome.value("ok").toBool() ? "ok" : "invalid_arguments",
-                                                   outcome.value("message").toString());
-            result.insert("source", "QGC local observation preferences");
-            result.insert("data", QJsonObject::fromVariantMap(outcome));
-            return result;
+            topics.append(value.toString());
         }
+        const QVariantMap outcome = qgcApp()->flightTaskService()->setFlightMonitoring(topics);
+        QJsonObject result = _toolResultObject(toolCommand.toolCallId, toolCommand.toolName, toolCommand.arguments,
+                                               outcome.value("ok").toBool() ? "ok" : "invalid_arguments",
+                                               outcome.value("message").toString());
+        result.insert("source", "QGC local observation preferences");
+        result.insert("data", QJsonObject::fromVariantMap(outcome));
+        return result;
+    }
     if (MissionDraftTools::handles(toolCommand.toolName))
     {
         const QJsonObject outcome =
@@ -3152,6 +3154,9 @@ QJsonObject AIDiagnosticController::_buildRequestContext(Vehicle *vehicle, const
     const QVariantMap session = qgcApp()->flightTaskService()->sessions()->currentSession();
     context.insert(QStringLiteral("flightObservation"),
                    QJsonObject{{"flightId", session.value("flightId").toString()},
+                               {"vehicleId", QJsonValue::fromVariant(session.value("vehicleId"))},
+                               {"vehicleSessionId", session.value("vehicleSessionId").toString()},
+                               {"source", "QGC recorded flight session; may differ from the active aircraft"},
                                {"observing", session.value("observing").toBool()},
                                {"monitoringTopics",
                                 QJsonArray::fromStringList(session.value("monitoringTopics").toStringList())}});
