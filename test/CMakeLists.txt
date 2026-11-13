@@ -23,6 +23,12 @@ target_include_directories(${CMAKE_PROJECT_NAME} PRIVATE ${CMAKE_CURRENT_SOURCE_
 target_compile_definitions(${CMAKE_PROJECT_NAME} PRIVATE QGC_UNITTEST_BUILD)
 
 include(CTest)
+add_test(
+    NAME AIConfigurationGuardTest
+    COMMAND ${CMAKE_COMMAND}
+        "-DTEST_DIRECTORY=${CMAKE_CURRENT_BINARY_DIR}/ai-configuration-guard"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/AIConfigurationGuardTest.cmake"
+)
 add_custom_target(check
     COMMAND ctest --output-on-failure .
     USES_TERMINAL

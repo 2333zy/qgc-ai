@@ -27,6 +27,11 @@ if(IS_DIRECTORY ${CMAKE_SOURCE_DIR}/custom)
     include(CustomOverrides)
 endif()
 
+include(ValidateAIConfiguration)
+set(QGC_AI_SETTINGS_METADATA "${CMAKE_SOURCE_DIR}/src/Settings/AIAssistant.SettingsGroup.json")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${QGC_AI_SETTINGS_METADATA}")
+qgc_validate_ai_defaults("${QGC_AI_SETTINGS_METADATA}")
+
 #######################################################
 #                   Project Info
 #######################################################
