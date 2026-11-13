@@ -20,6 +20,7 @@
 #include <QtCore/QRegularExpression>
 #include <QtCore/QScopeGuard>
 #include <QtCore/QSet>
+#include <QtCore/QSettings>
 #include <QtNetwork/QHostAddress>
 #include <QtNetwork/QTcpServer>
 #include <QtNetwork/QTcpSocket>
@@ -1698,6 +1699,99 @@ void AIDiagnosticControllerTest::_settingsCompatibilityAlias_test()
     SettingsManager *settingsManager = SettingsManager::instance();
     QVERIFY(settingsManager->aiAssistantSettings());
     QCOMPARE(settingsManager->aiAssistantSettings(), settingsManager->aiConsoleSettings());
+}
+
+void AIDiagnosticControllerTest::_freshAIConnectionIsEmpty()
+{
+    AIAssistantSettings fresh_settings;
+    QCOMPARE(fresh_settings.providerPreset()->rawValue().toInt(), int(AIProviderPreset::Custom));
+    QVERIFY(fresh_settings.endpointUrl()->rawValueString().isEmpty());
+    QVERIFY(fresh_settings.modelName()->rawValueString().isEmpty());
+    QVERIFY(fresh_settings.apiKey()->rawValueString().isEmpty());
+
+    auto *settings = SettingsManager::instance()->aiAssistantSettings();
+    QVERIFY(settings);
+    const QVariant old_provider = settings->providerPreset()->rawValue();
+    const QVariant old_endpoint = settings->endpointUrl()->rawValue();
+    const QVariant old_model = settings->modelName()->rawValue();
+    const QVariant old_key = settings->apiKey()->rawValue();
+    const auto restore = qScopeGuard(
+        [&]
+        {
+            settings->providerPreset()->setRawValue(old_provider);
+            settings->endpointUrl()->setRawValue(old_endpoint);
+            settings->modelName()->setRawValue(old_model);
+            settings->apiKey()->setRawValue(old_key);
+        });
+    QVERIFY(settings->clearConnectionSettings());
+    AIDiagnosticController controller;
+    QVERIFY(!controller.configured());
+
+    QQmlEngine engine;
+    engine.addImportPath(QStringLiteral("qrc:/qml"));
+    QQmlComponent component(&engine,
+                            QUrl(QStringLiteral("qrc:/qml/QGroundControl/AppSettings/AIAssistantSettings.qml")));
+    QVERIFY2(component.isReady(), qPrintable(component.errorString()));
+    QScopedPointer<QObject> page(component.create());
+    QVERIFY2(page, qPrintable(component.errorString()));
+    QVERIFY(page->findChild<QObject *>(QStringLiteral("clearAIConnectionButton")));
+    QVERIFY(!controller.configured());
+    QVERIFY(settings->endpointUrl()->rawValueString().isEmpty());
+    QVERIFY(settings->modelName()->rawValueString().isEmpty());
+    QVERIFY(settings->apiKey()->rawValueString().isEmpty());
+}
+
+void AIDiagnosticControllerTest::_clearAIConnectionSettings()
+{
+    auto *settings = SettingsManager::instance()->aiAssistantSettings();
+    QVERIFY(settings);
+    const QVariant old_provider = settings->providerPreset()->rawValue();
+    const QVariant old_endpoint = settings->endpointUrl()->rawValue();
+    const QVariant old_model = settings->modelName()->rawValue();
+    const QVariant old_key = settings->apiKey()->rawValue();
+    const QVariant old_postflight = settings->postflightAnalysisEnabled()->rawValue();
+    const auto restore = qScopeGuard(
+        [&]
+        {
+            settings->providerPreset()->setRawValue(old_provider);
+            settings->endpointUrl()->setRawValue(old_endpoint);
+            settings->modelName()->setRawValue(old_model);
+            settings->apiKey()->setRawValue(old_key);
+            settings->postflightAnalysisEnabled()->setRawValue(old_postflight);
+        });
+    AIDiagnosticController controller;
+    settings->providerPreset()->setRawValue(int(AIProviderPreset::Custom));
+    settings->providerPreset()->setRawValue(int(AIProviderPreset::DeepSeek));
+    QVERIFY(controller.configured());
+    settings->apiKey()->setRawValue(QStringLiteral("test-key-for-reset"));
+    settings->postflightAnalysisEnabled()->setRawValue(false);
+    QSettings saved;
+    saved.beginGroup(QString::fromLatin1(AIAssistantSettings::settingsGroup));
+    saved.sync();
+    QCOMPARE(saved.value(QStringLiteral("apiKey")).toString(), QStringLiteral("test-key-for-reset"));
+
+    QVERIFY(settings->clearConnectionSettings());
+    QVERIFY(!controller.configured());
+    saved.sync();
+    QCOMPARE(saved.status(), QSettings::NoError);
+    QCOMPARE(saved.value(QStringLiteral("providerPreset")).toInt(), int(AIProviderPreset::Custom));
+    for (const QString &name : {QStringLiteral("endpointUrl"), QStringLiteral("modelName"), QStringLiteral("apiKey")})
+    {
+        QVERIFY(saved.contains(name));
+        QVERIFY(saved.value(name).toString().isEmpty());
+    }
+    QVERIFY(!settings->postflightAnalysisEnabled()->rawValue().toBool());
+    QVERIFY(!saved.value(QStringLiteral("postflightAnalysisEnabled")).toBool());
+    QVERIFY(settings->clearConnectionSettings());
+
+    // Configuring the service again still persists values and enables the controller.
+    settings->providerPreset()->setRawValue(int(AIProviderPreset::DeepSeek));
+    settings->apiKey()->setRawValue(QStringLiteral("replacement-test-key"));
+    QVERIFY(controller.configured());
+    saved.sync();
+    QCOMPARE(saved.value(QStringLiteral("apiKey")).toString(), QStringLiteral("replacement-test-key"));
+    AIDiagnosticController reopened_controller;
+    QVERIFY(reopened_controller.configured());
 }
 
 void AIDiagnosticControllerTest::_contextSchemaWithoutVehicle_test()

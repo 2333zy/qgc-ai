@@ -586,6 +586,22 @@
       <translation>API 密钥（可选）</translation>
     </message>
     <message>
+      <source>Clear AI configuration</source>
+      <translation>清空 AI 配置</translation>
+    </message>
+    <message>
+      <source>Clear</source>
+      <translation>清空</translation>
+    </message>
+    <message>
+      <source>Clear the saved URL, model and API key on this computer?</source>
+      <translation>清空本机保存的 URL、模型和 API 密钥？</translation>
+    </message>
+    <message>
+      <source>Could not save the cleared configuration. Check settings file permissions.</source>
+      <translation>无法保存清空后的配置，请检查设置文件的写入权限。</translation>
+    </message>
+    <message>
       <source>A base URL is completed to /v1/chat/completions automatically. The model must support structured tool calls for full diagnostics; endpoints without tool support still answer from the vehicle snapshot.</source>
       <translation>填写基础 URL 会自动补全为 /v1/chat/completions。模型需支持结构化工具调用才能获得完整诊断；不支持工具调用的端点仍可基于飞行器快照作答。</translation>
     </message>

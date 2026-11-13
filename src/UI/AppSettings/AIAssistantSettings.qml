@@ -7,8 +7,16 @@
  *
  ****************************************************************************/
 
+/**
+ * @file AIAssistantSettings.qml
+ * @brief Edit or explicitly clear the current user's AI connection.
+ * @author QGroundControl contributors; Codex
+ * @date 2026-11-13
+ * @ingroup AppSettings
+ */
 import QtQuick
 import QtQuick.Controls
+import QtQuick.Dialogs
 import QtQuick.Layouts
 
 import QGroundControl
@@ -68,6 +76,23 @@ SettingsPage {
             label:                      qsTr("API key (optional)")
             fact:                       _aiAssistantSettings.apiKey
             textField.echoMode:         TextInput.Password
+        }
+
+        LabelledButton {
+            objectName: "clearAIConnectionButton"
+            label:      qsTr("Clear AI configuration")
+            buttonText: qsTr("Clear")
+            onClicked: mainWindow.showMessageDialog(
+                qsTr("Clear AI configuration"),
+                qsTr("Clear the saved URL, model and API key on this computer?"),
+                Dialog.Ok | Dialog.Cancel,
+                function () {
+                    if (!_aiAssistantSettings.clearConnectionSettings()) {
+                        mainWindow.showMessageDialog(
+                            qsTr("Clear AI configuration"),
+                            qsTr("Could not save the cleared configuration. Check settings file permissions."))
+                    }
+                })
         }
 
         QGCLabel {
