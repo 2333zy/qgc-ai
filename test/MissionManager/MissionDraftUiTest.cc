@@ -467,7 +467,7 @@ void MissionDraftUiTest::aiPreviewNavigation()
     QVERIFY(dock && panel);
     QTRY_VERIFY(dock->property("assistant").value<QObject *>());
     QObject *assistant = dock->property("assistant").value<QObject *>();
-    QVERIFY(assistant->setProperty("tasksExpanded", false));
+    QVERIFY(assistant);
     PlanMasterController *editor = panel->property("planController").value<PlanMasterController *>();
     QVERIFY(editor);
     const QJsonDocument original_plan = editor->saveToJson();
@@ -476,11 +476,13 @@ void MissionDraftUiTest::aiPreviewNavigation()
                  .toString(),
              QStringLiteral("ok"));
     QTRY_VERIFY(panel->isVisible());
-    auto *status = dock->findChild<QObject *>(QStringLiteral("aiLocalMissionDraftStatus"));
+    auto *status = dock->findChild<QObject *>(QStringLiteral("aiCurrentTaskSummary"));
+    auto *task_card = dock->findChild<QObject *>(QStringLiteral("aiCurrentTaskCard"));
     auto *preview = dock->findChild<QObject *>(QStringLiteral("aiPreviewMissionDraftButton"));
     auto *overlay = window->findChild<QObject *>(QStringLiteral("missionDraftMapVisual"));
-    QVERIFY(status && preview && overlay);
-    QTRY_VERIFY(status->property("text").toString().contains(QStringLiteral("版本 1")));
+    QVERIFY(status && task_card && preview && overlay);
+    QTRY_COMPARE(task_card->property("phase").toString(), QStringLiteral("draft"));
+    QTRY_VERIFY(status->property("text").toString().contains(QStringLiteral("3 个航点")));
     QTRY_COMPARE(mapItemCount(*engine, *overlay, "missionDraftMarker"), 4);
     const QJsonObject higher{{"waypoint_updates", QJsonArray{QJsonObject{{"id", "wp-2"}, {"altitude_m", 40.0}}}}};
     QCOMPARE(MissionDraftTools::execute("update_mission_draft", editArguments(*service, higher), service)
@@ -493,8 +495,7 @@ void MissionDraftUiTest::aiPreviewNavigation()
                  .value("status")
                  .toString(),
              QStringLiteral("ok"));
-    QTRY_VERIFY(status->property("text").toString().contains(QStringLiteral("版本 3")));
-    QVERIFY(status->property("text").toString().contains(QStringLiteral("2 个航点")));
+    QTRY_VERIFY(status->property("text").toString().contains(QStringLiteral("2 个航点")));
     QTRY_COMPARE(panel->property("loadedRevision").toInt(), 3);
     QTRY_COMPARE(mapItemCount(*engine, *overlay, "missionDraftMarker"), 3);
     QCOMPARE(editor->saveToJson(), original_plan);

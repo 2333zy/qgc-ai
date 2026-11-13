@@ -21,6 +21,7 @@ Rectangle {
     readonly property bool awaitingConfirmation: execution.state === "awaiting_confirmation"
         && !execution.awaitingExplanation
     property bool detailsExpanded: false
+    property bool showActions: true
 
     visible: !!execution.requestId && !execution.awaitingExplanation
     implicitHeight: content.implicitHeight + ScreenTools.defaultFontPixelHeight
@@ -154,7 +155,7 @@ Rectangle {
 
         QGCLabel {
             Layout.fillWidth: true
-            visible: root.awaitingConfirmation
+            visible: root.awaitingConfirmation && root.showActions
             text: qsTr("Review the route, then click Take off to request mission mode and normal arming. "
                 + "QGC checks the current flight-controller permission when you click.")
             textFormat: Text.PlainText
@@ -165,7 +166,7 @@ Rectangle {
         Flow {
             Layout.fillWidth: true
             Layout.preferredHeight: childrenRect.height
-            visible: root.awaitingConfirmation
+            visible: root.awaitingConfirmation && root.showActions
             spacing: ScreenTools.defaultFontPixelWidth
 
             QGCButton {

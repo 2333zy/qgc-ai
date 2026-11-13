@@ -9,9 +9,10 @@
 
 /**
  * @file AIAssistantView.qml
- * @brief Retained AI conversations, verified mission upload facts and human flight proposals.
+ * @brief Chat-first assistant with one task-stage card and on-demand mission/ULog details.
  * @author Codex (M1/M3/M4 updates)
  * @date 2026-11-12 (M4 updates)
+ * @note 2026-11-13: Compact task presentation and on-demand details.
  * @ingroup AnalyzeView
  */
 import QtQuick
@@ -27,7 +28,6 @@ import QGroundControl.ScreenTools
 Item {
     id: root
     property bool compactMode: false
-    property bool tasksExpanded: true
     readonly property var localDraft: QGroundControl.missionPlanningService.draft
     property string queuedUploadId: ""
     property string explainedUploadId: ""
@@ -55,7 +55,7 @@ Item {
         spacing: ScreenTools.defaultFontPixelHeight * 0.5
 
         readonly property string _initialTranscript:
-            qsTr("可询问 PX4 状态，或提供 WGS84 经纬度、高度和速度，让 AI 生成本地航线草稿。草稿应用、上传和起飞均需人工操作。")
+            qsTr("描述想飞的路线，或直接询问飞机状态。任务确认后，由你点击起飞。")
         property bool _transcriptStarted: false
         property bool _answerStreaming:   false
 
@@ -221,136 +221,106 @@ Item {
             }
         }
 
+        RowLayout {
+            Layout.fillWidth: true
+            QGCLabel {
+                Layout.fillWidth: true
+                text: aiController.busy ? qsTr("AI 正在处理…")
+                    : aiController.activeVehicleAvailable ? aiController.activeVehicleStatusText : qsTr("未连接飞机")
+                color: !aiController.activeVehicleAvailable || aiController.activeVehicleSupported
+                    ? qgcPal.text : qgcPal.warningText
+                textFormat: Text.PlainText
+                elide: Text.ElideRight
+            }
+            QGCButton {
+                id: moreButton
+                objectName: "aiMoreButton"
+                text: qsTr("更多")
+                onClicked: moreMenu.open()
+                Menu {
+                    id: moreMenu
+                    objectName: "aiMoreMenu"
+                    popupType: Popup.Item
+                    implicitWidth: ScreenTools.defaultFontPixelWidth * 40
+                    x: moreButton.width - width
+                    y: moreButton.height
+                    palette.text: qgcPal.text
+                    palette.windowText: qgcPal.text
+                    palette.highlight: qgcPal.buttonHighlight
+                    palette.highlightedText: qgcPal.buttonHighlightText
+                    background: Rectangle {
+                        color: qgcPal.windowShade
+                        border.color: qgcPal.buttonBorder
+                        radius: 3
+                    }
+                    MenuItem {
+                        objectName: "aiSettingsButton"
+                        text: qsTr("模型设置")
+                        enabled: !aiController.busy
+                        onTriggered: {
+                            moreMenu.close()
+                            mainWindow.showSettingsTool(qsTranslate("AIDiagnosticPage", "AI Assistant"))
+                        }
+                    }
+                    MenuItem {
+                        text: qsTr("飞行关注与解释设置")
+                        onTriggered: taskDetails.openSection("flight")
+                    }
+                    MenuItem {
+                        objectName: "aiOpenLogReportButton"
+                        text: qsTr("ULog 日志与报告")
+                        onTriggered: taskDetails.openSection("report")
+                    }
+                    MenuItem {
+                        text: qsTr("自动生成飞后报告")
+                        checkable: true
+                        checked: QGroundControl.flightTaskService.logAnalysis.enabled
+                        onTriggered: QGroundControl.flightTaskService.logAnalysis.enabled = checked
+                    }
+                    MenuItem {
+                        text: qsTr("附加 Console 证据")
+                        enabled: !aiController.busy
+                        onTriggered: evidenceDialog.open()
+                    }
+                    MenuItem {
+                        text: qsTr("清空对话")
+                        enabled: pageRoot._transcriptStarted && !aiController.busy
+                        onTriggered: aiController.clearConversation()
+                    }
+                    MenuItem {
+                        readonly property var session: QGroundControl.flightTaskService.sessions.currentSession
+                        visible: !!session.observing && session.state === "observation_interrupted"
+                        height: visible ? implicitHeight : 0
+                        text: qsTr("结束观察（不停止飞机）")
+                        onTriggered: QGroundControl.flightTaskService.sessions.endObservation(session.flightId)
+                    }
+                }
+            }
+        }
+
+        AICurrentTaskCard {
+            objectName: "aiCurrentTaskCard"
+            Layout.fillWidth: true
+            onPreviewRequested: QGroundControl.missionPlanningService.requestPreview()
+            onDetailsRequested: section => taskDetails.openSection(section)
+            onTakeoffRequested: requestId => QGroundControl.flightTaskService.confirmMissionExecution(requestId)
+            onCancelRequested: requestId => QGroundControl.flightTaskService.cancelMissionExecution(requestId)
+            onRetryReportRequested: QGroundControl.flightTaskService.logAnalysis.retry()
+        }
+
         QGCLabel {
             Layout.fillWidth: true
-            text: aiController.activeVehicleStatusText
-            color: aiController.activeVehicleSupported ? qgcPal.text : qgcPal.warningText
-            textFormat: Text.PlainText
+            visible: !aiController.configured
+            text: qsTr("尚未配置 AI，请在“更多 → 模型设置”中配置。")
+            color: qgcPal.warningText
             wrapMode: Text.WordWrap
         }
-
-        Flow {
-            Layout.fillWidth: true
-            Layout.preferredHeight: childrenRect.height
-            spacing: ScreenTools.defaultFontPixelWidth * 0.5
-
-            QGCButton {
-                visible: root.compactMode
-                text: root.tasksExpanded ? qsTr("Hide flight panels") : qsTr("Flight tasks and reports")
-                onClicked: root.tasksExpanded = !root.tasksExpanded
-            }
-            QGCButton {
-                objectName: "aiSettingsButton"
-                text: qsTranslate("AIDiagnosticPage", "Settings")
-                enabled: !aiController.busy
-                onClicked: mainWindow.showSettingsTool(qsTranslate("AIDiagnosticPage", "AI Assistant"))
-            }
-            QGCButton {
-                text: qsTranslate("AIDiagnosticPage", "Clear")
-                enabled: (pageRoot._transcriptStarted || consoleEvidence.text.length > 0) && !aiController.busy
-                onClicked: aiController.clearConversation()
-            }
-        }
-
-        Rectangle {
-            objectName: "aiLocalMissionDraftCard"
-            visible: QGroundControl.missionPlanningService.hasDraft
-            Layout.fillWidth: true
-            implicitHeight: draftCardContent.implicitHeight + ScreenTools.defaultFontPixelHeight
-            color: qgcPal.windowShade
-            border.color: qgcPal.buttonHighlight
-            radius: 3
-
-            ColumnLayout {
-                id: draftCardContent
-                anchors.left: parent.left
-                anchors.right: parent.right
-                anchors.top: parent.top
-                anchors.margins: ScreenTools.defaultFontPixelHeight * 0.5
-                spacing: ScreenTools.defaultFontPixelHeight * 0.25
-                QGCLabel {
-                    objectName: "aiLocalMissionDraftStatus"
-                    Layout.fillWidth: true
-                    text: qsTr("本地草稿 · 版本 %1 · %2 个航点")
-                        .arg(root.localDraft.revision || 0)
-                        .arg(root.localDraft.mission ? root.localDraft.mission.waypoints.length : 0)
-                    textFormat: Text.PlainText
-                    wrapMode: Text.WordWrap
-                    font.bold: true
-                }
-                QGCLabel {
-                    Layout.fillWidth: true
-                    text: root.localDraft.hasUnappliedRequirements
-                        ? qsTr("返航高度要求待核实；请先核对并设置，再上传航线。")
-                        : qsTr("请查看地图并确认“应用并上传”；核实后 AI 将说明任务，起飞仍由你确认。")
-                    wrapMode: Text.WordWrap
-                }
-                QGCButton {
-                    objectName: "aiPreviewMissionDraftButton"
-                    text: qsTr("查看草稿 / 地图")
-                    Layout.fillWidth: true
-                    onClicked: QGroundControl.missionPlanningService.requestPreview()
-                }
-            }
-        }
-
-        MissionReturnPanel {
-            objectName: "aiMissionReturnPanel"
-            Layout.fillWidth: true
-        }
-
-        MissionUploadPanel {
-            objectName: "aiMissionUploadPanel"
-            Layout.fillWidth: true
-        }
-
-        QGCFlickable {
-            Layout.fillWidth: true
-            visible: !root.compactMode || root.tasksExpanded
-            Layout.preferredHeight: Math.min(taskPanels.implicitHeight, pageRoot.height * 0.4)
-            contentWidth: width
-            contentHeight: taskPanels.implicitHeight
-            clip: true
-
-            ColumnLayout {
-                id: taskPanels
-                width: parent.width
-                spacing: ScreenTools.defaultFontPixelHeight * 0.5
-
-                QGCLabel {
-                    objectName: "missionReadinessStatus"
-                    Layout.fillWidth: true
-                    readonly property var readiness: QGroundControl.flightTaskService.missionReadiness
-                    visible: !QGroundControl.multiVehicleManager.activeVehicle
-                        || !QGroundControl.multiVehicleManager.activeVehicle.armed
-                    text: (readiness.statusText || "") + ((readiness.reasons || []).length
-                        ? "\n" + readiness.reasons.join("\n") : "")
-                    color: readiness.canConfirm ? qgcPal.text : qgcPal.warningText
-                    textFormat: Text.PlainText
-                    wrapMode: Text.WordWrap
-                }
-
-                AIMissionPanel { id: missionPanel; objectName: "aiMissionPanel"; Layout.fillWidth: true }
-                AIFlightFollowupPanel { objectName: "aiFlightFollowupPanel"; Layout.fillWidth: true }
-                AIFlightSessionPanel { Layout.fillWidth: true }
-                AIFlightLogAnalysisPanel { Layout.fillWidth: true }
-                AIFlightReportPanel { Layout.fillWidth: true }
-            }
-        }
-
         QGCLabel {
             Layout.fillWidth: true
-            visible:          !aiController.configured
-            text: qsTr("请配置支持工具调用的 AI 接口和模型，以使用自然语言规划和诊断。已有航线也可使用本地说明和人工起飞确认。")
-            color:            qgcPal.warningText
-            wrapMode:         Text.WordWrap
-        }
-
-        QGCLabel {
-            Layout.fillWidth: true
-            visible:          aiController.busy
-            text: aiController.pendingActionAvailable ? qsTr("等待工具确认…") : qsTr("AI 正在处理请求…")
-            wrapMode:         Text.WordWrap
+            visible: consoleEvidence.text.length > 0
+            text: qsTr("已附加 Console 证据，可在“更多”中修改或移除。")
+            font.pointSize: ScreenTools.smallFontPointSize
+            wrapMode: Text.WordWrap
         }
 
         Rectangle {
@@ -416,6 +386,7 @@ Item {
 
         QGCFlickable {
             id:                transcriptFlickable
+            objectName:        "aiConversationArea"
             Layout.fillWidth:  true
             Layout.fillHeight: true
             Layout.minimumHeight: 0
@@ -440,70 +411,6 @@ Item {
             }
         }
 
-        ColumnLayout {
-            id:               evidenceSection
-            Layout.fillWidth: true
-            spacing:          ScreenTools.defaultFontPixelHeight * 0.25
-            property bool expanded: false
-
-            RowLayout {
-                Layout.fillWidth: true
-
-                QGCButton {
-                    text: evidenceSection.expanded ? qsTranslate("AIDiagnosticPage", "Hide Console evidence") : qsTranslate("AIDiagnosticPage", "Attach Console evidence…")
-                    enabled: !aiController.busy
-                    onClicked: evidenceSection.expanded = !evidenceSection.expanded
-                }
-
-                QGCLabel {
-                    Layout.fillWidth: true
-                    visible:          !evidenceSection.expanded && consoleEvidence.text.length > 0
-                    text:             qsTranslate("AIDiagnosticPage", "Console evidence attached (%1 characters)").arg(consoleEvidence.text.length)
-                    color:            qgcPal.text
-                    elide:            Text.ElideRight
-                }
-            }
-
-            QGCLabel {
-                Layout.fillWidth: true
-                visible:          evidenceSection.expanded
-                text:             qsTranslate("AIDiagnosticPage", "Only pasted text is sent. Remove secrets and unrelated logs first; QGroundControl never collects Console output in the background.")
-                color:            qgcPal.warningText
-                wrapMode:         Text.WordWrap
-                font.pointSize:   ScreenTools.smallFontPointSize
-            }
-
-            TextArea {
-                id:                     consoleEvidence
-                Layout.fillWidth:       true
-                Layout.preferredHeight: ScreenTools.defaultFontPixelHeight * 6
-                visible:                evidenceSection.expanded
-                enabled:                !aiController.busy
-                placeholderText:        qsTranslate("AIDiagnosticPage", "Paste PX4 Console evidence here…")
-                textFormat:             TextEdit.PlainText
-                wrapMode:               TextEdit.Wrap
-                selectByMouse:          true
-                font.family:            ScreenTools.fixedFontFamily
-                font.pointSize:         ScreenTools.smallFontPointSize
-
-                background: Rectangle {
-                    color:        qgcPal.window
-                    border.color: consoleEvidence.activeFocus ? qgcPal.buttonHighlight : qgcPal.text
-                    border.width: consoleEvidence.activeFocus ? 2 : 1
-                    radius:       2
-                }
-            }
-
-            QGCLabel {
-                Layout.fillWidth: true
-                visible:          evidenceSection.expanded
-                text: consoleEvidence.text.length > 12000
-                      ? qsTranslate("AIDiagnosticPage", "%1 characters; only the last 12,000 will be sent.").arg(consoleEvidence.text.length)
-                      : qsTranslate("AIDiagnosticPage", "%1 / 12,000 characters").arg(consoleEvidence.text.length)
-                font.pointSize: ScreenTools.smallFontPointSize
-            }
-        }
-
         RowLayout {
             Layout.fillWidth: true
 
@@ -516,7 +423,8 @@ Item {
                                                  Math.max(ScreenTools.implicitTextFieldHeight,
                                                           contentHeight + topPadding + bottomPadding))
                 enabled:                !aiController.busy
-                placeholderText:        qsTr("询问飞机状态，或描述航点坐标、高度、速度来生成草稿…")
+                placeholderText:        qsTr("描述航线或询问飞机状态…")
+                placeholderTextColor:   Qt.rgba(qgcPal.text.r, qgcPal.text.g, qgcPal.text.b, 0.6)
                 textFormat:             TextEdit.PlainText
                 wrapMode:               TextEdit.Wrap
                 selectByMouse:          true
@@ -551,6 +459,158 @@ Item {
                 visible:   aiController.busy
                 enabled:   aiController.busy
                 onClicked: aiController.cancel()
+            }
+        }
+    }
+
+
+    // Details live in an overlay so long route facts and reports cannot crowd out the conversation.
+    Popup {
+        id: taskDetails
+        objectName: "aiTaskDetailsPopup"
+        property string section: "mission"
+        parent: Overlay.overlay
+        width: Math.max(0, Math.min(ScreenTools.defaultFontPixelWidth * 76,
+            (parent ? parent.width : root.width) - ScreenTools.defaultFontPixelWidth * 2))
+        height: Math.max(0, Math.min(detailsHeader.implicitHeight + detailsTabs.implicitHeight
+            + detailsContent.implicitHeight + padding * 2 + detailsColumn.spacing * 2,
+            ScreenTools.defaultFontPixelHeight * 34,
+            (parent ? parent.height : root.height) - ScreenTools.defaultFontPixelHeight * 2))
+        x: parent ? (parent.width - width) / 2 : 0
+        y: parent ? (parent.height - height) / 2 : 0
+        modal: true
+        focus: true
+        padding: ScreenTools.defaultFontPixelHeight * 0.5
+        background: Rectangle { color: qgcPal.window; border.color: qgcPal.buttonBorder; radius: 3 }
+
+        /** @brief Open one details section without changing the aircraft or chat. @param value Section key. */
+        function openSection(value) {
+            if (["mission", "flight", "report"].indexOf(value) < 0) {
+                return
+            }
+            moreMenu.close()
+            section = value
+            detailsScroll.contentY = 0
+            open()
+        }
+
+        contentItem: ColumnLayout {
+            id: detailsColumn
+            spacing: ScreenTools.defaultFontPixelHeight * 0.5
+            RowLayout {
+                id: detailsHeader
+                Layout.fillWidth: true
+                QGCLabel { text: qsTr("任务详情"); font.bold: true; Layout.fillWidth: true }
+                QGCButton { text: qsTr("关闭"); onClicked: taskDetails.close() }
+            }
+            Flow {
+                id: detailsTabs
+                Layout.fillWidth: true
+                Layout.preferredHeight: childrenRect.height
+                spacing: ScreenTools.defaultFontPixelWidth
+                QGCButton {
+                    text: qsTr("航线与设置")
+                    enabled: taskDetails.section !== "mission"
+                    onClicked: taskDetails.openSection("mission")
+                }
+                QGCButton {
+                    text: qsTr("飞行跟进")
+                    enabled: taskDetails.section !== "flight"
+                    onClicked: taskDetails.openSection("flight")
+                }
+                QGCButton {
+                    text: qsTr("ULog 报告")
+                    enabled: taskDetails.section !== "report"
+                    onClicked: taskDetails.openSection("report")
+                }
+            }
+            QGCFlickable {
+                id: detailsScroll
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                contentWidth: width
+                contentHeight: detailsContent.implicitHeight
+                clip: true
+                ColumnLayout {
+                    id: detailsContent
+                    width: parent.width
+                    spacing: ScreenTools.defaultFontPixelHeight * 0.5
+                    ColumnLayout {
+                        Layout.fillWidth: true
+                        visible: taskDetails.section === "mission"
+                        QGCLabel {
+                            Layout.fillWidth: true
+                            visible: !!root.localDraft.draftId
+                            text: root.localDraft.summaryText || ""
+                            textFormat: Text.PlainText
+                            wrapMode: Text.WrapAnywhere
+                        }
+                        MissionReturnPanel { objectName: "aiMissionReturnPanel"; Layout.fillWidth: true }
+                        MissionUploadPanel { objectName: "aiMissionUploadPanel"; Layout.fillWidth: true }
+                        AIMissionPanel {
+                            objectName: "aiMissionPanel"
+                            Layout.fillWidth: true
+                            showActions: false
+                        }
+                    }
+                    AIFlightFollowupPanel {
+                        objectName: "aiFlightFollowupPanel"
+                        Layout.fillWidth: true
+                        visible: taskDetails.section === "flight"
+                    }
+                    AIFlightLogAnalysisPanel {
+                        objectName: "aiFlightLogAnalysisPanel"
+                        Layout.fillWidth: true
+                        visible: taskDetails.section === "report"
+                        showPreferences: false
+                    }
+                }
+            }
+        }
+    }
+
+    Popup {
+        id: evidenceDialog
+        objectName: "aiConsoleEvidencePopup"
+        parent: Overlay.overlay
+        width: Math.max(0, Math.min(ScreenTools.defaultFontPixelWidth * 70,
+            (parent ? parent.width : root.width) - ScreenTools.defaultFontPixelWidth * 2))
+        height: Math.max(0, Math.min(ScreenTools.defaultFontPixelHeight * 25,
+            (parent ? parent.height : root.height) - ScreenTools.defaultFontPixelHeight * 2))
+        x: parent ? (parent.width - width) / 2 : 0
+        y: parent ? (parent.height - height) / 2 : 0
+        modal: true
+        focus: true
+        padding: ScreenTools.defaultFontPixelHeight * 0.5
+        background: Rectangle { color: qgcPal.window; border.color: qgcPal.buttonBorder; radius: 3 }
+        onAboutToShow: moreMenu.close()
+        contentItem: ColumnLayout {
+            QGCLabel { text: qsTr("附加 Console 证据"); font.bold: true }
+            QGCLabel {
+                Layout.fillWidth: true
+                text: qsTr("仅发送主动粘贴的内容，请先移除密钥和无关信息；超过 12000 字符时仅发送末尾部分。")
+                wrapMode: Text.WordWrap
+            }
+            ScrollView {
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                TextArea {
+                    id: consoleEvidence
+                    enabled: !aiController.busy
+                    placeholderText: qsTr("粘贴 PX4 Console 输出…")
+                    textFormat: TextEdit.PlainText
+                    wrapMode: TextEdit.Wrap
+                    selectByMouse: true
+                    color: qgcPal.text
+                    font.family: ScreenTools.fixedFontFamily
+                }
+            }
+            QGCLabel { text: qsTr("%1 字符").arg(consoleEvidence.text.length) }
+            RowLayout {
+                Layout.fillWidth: true
+                QGCButton { text: qsTr("移除附件"); onClicked: consoleEvidence.text = "" }
+                Item { Layout.fillWidth: true }
+                QGCButton { text: qsTr("完成"); onClicked: evidenceDialog.close() }
             }
         }
     }

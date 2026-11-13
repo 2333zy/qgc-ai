@@ -1,3 +1,10 @@
+/**
+ * @file AIFlightLogAnalysisPanel.qml
+ * @brief ULog analysis results and import actions with optional preference controls.
+ * @author Codex (compact UI update)
+ * @date 2026-11-13 (compact UI update)
+ * @ingroup AnalyzeView
+ */
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Dialogs
@@ -15,6 +22,7 @@ Rectangle {
     readonly property string pipelineState: result.state || "idle"
     readonly property bool busy: ["waiting_log", "listing", "downloading", "starting_backend", "analyzing", "ai_running"].indexOf(pipelineState) >= 0
     property bool expanded: true
+    property bool showPreferences: true
     implicitHeight: content.implicitHeight + ScreenTools.defaultFontPixelHeight
     color: panelPalette.window
     border.color: pipelineState === "error" ? panelPalette.warningText : panelPalette.text
@@ -43,6 +51,7 @@ Rectangle {
             font.bold: true
         }
         QGCCheckBox {
+            visible: root.showPreferences
             text: qsTr("自动生成飞后报告")
             checked: root.service.enabled
             onClicked: root.service.enabled = checked
